@@ -11,3 +11,6 @@
 
 - name: Backup infrastructure (cluster, hardened repository)
   ansible.builtin.import_tasks: configure.yml
+
+- name: Backup jobs
+  ansible.builtin.import_tasks: jobs.yml

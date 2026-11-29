@@ -10,3 +10,9 @@
   gather_facts: false
   roles:
     - clustered_guests
+
+- name: Hyper-V integration daemons in the guests (file-system-consistent backups)
+  hosts: hv_guests
+  become: true
+  roles:
+    - hv_guest

@@ -30,3 +30,35 @@
     members: ["{{ ad_netbios }}\\{{ veeam_hv_account }}"]
   delegate_to: "{{ item }}"
   loop: "{{ groups['hyperv_nodes'] }}"
+
+- name: Agent deployment service account in AD
+  microsoft.ad.user:
+    name: "{{ veeam_agent_account }}"
+    path: "{{ veeam_hv_account_ou }}"
+    description: Veeam B&R - Veeam Agent deployment on hq-dc01 and hq-fs01 (Tier 0 on the DC)
+    password: "{{ lab_secrets.veeam_agent_password }}"
+    update_password: on_create
+    password_never_expires: true
+    state: present
+  delegate_to: "{{ groups['domain_controllers'][0] }}"
+  no_log: true
+
+- name: Agent account sensitive and cannot be delegated
+  ansible.windows.win_powershell:
+    parameters:
+      Name: "{{ veeam_agent_account }}"
+    script: |
+      param([string]$Name)
+      $ErrorActionPreference = 'Stop'
+      $u = Get-ADUser $Name -Properties AccountNotDelegated
+      $Ansible.Changed = -not $u.AccountNotDelegated
+      if ($Ansible.Changed) { Set-ADAccountControl $u -AccountNotDelegated $true }
+  delegate_to: "{{ groups['domain_controllers'][0] }}"
+
+# On a DC the local Administrators group is the domain's BUILTIN\Administrators.
+- name: Local Administrator on the agent hosts only
+  ansible.windows.win_group_membership:
+    name: Administrators
+    members: ["{{ ad_netbios }}\\{{ veeam_agent_account }}"]
+  delegate_to: "{{ item }}"
+  loop: "{{ veeam_agent_hosts }}"

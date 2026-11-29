@@ -19,6 +19,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 - Cluster: VM compute resiliency period 30 s (default 240 s delayed the failover of a dead node's VMs by 4 min)
 - Backup (issue #7): hq-bkp01 and hq-bkr01 (Terraform); role `hardened_repo` (XFS reflink, nftables default drop, SSH from the admin host only, single-use account with a deployment window that always closes, clock from the firewall measured by SNTP); role `veeam_server` (workgroup server, unattended Veeam B&R 13 CE install from the owner's ISO hot-plugged through the Proxmox API, least-privilege `svc-veeam-hv`, cluster hq-hvc01 and an immutable hardened repository as code); `scripts/backup-hardening-test.sh` (`docs/backup/hardened-repo-report.md`)
 - `scripts/lab-profile.sh` starts VMs only when the host clock is NTP-synchronised
+- Backup jobs (issue #8): encryption key; Hyper-V job for the clustered guests (on-host, RCT/CBT, Hyper-V guest quiescence, weekly synthetic full); Veeam Agent protection group and agent jobs for hq-dc01 (application-aware) and hq-fs01, all to the hardened repository with 7 restore points; least-privilege `svc-veeam-agent` (Tier 0 on the DC, ADR-0004); role `hv_guest` (Hyper-V VSS and KVP daemons in the Linux guests); `scripts/backup-restore-test.sh` (`docs/backup/restore-test-report.md`): full VM restore and file-level restore with verified content and measured RTO
 
 ### Fixed
 

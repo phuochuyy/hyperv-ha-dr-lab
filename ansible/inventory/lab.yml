@@ -21,6 +21,11 @@ all:
               pve_vmid: 302
               hyperv_node_n: "02"
               hyperv_node_octet: 32
+        file_servers: # the companion repo's file server, backed up by Veeam Agent
+          hosts:
+            hq-fs01:
+              ansible_host: 172.16.20.21
+              pve_vmid: 211
         backup_servers: # workgroup, not in the domain (ADR-0004)
           hosts:
             hq-bkp01:
@@ -31,6 +36,12 @@ all:
         hq-san01:
           ansible_host: 172.16.20.41
           pve_vmid: 311
+    hv_guests: # the clustered Ubuntu guests (role clustered_guests creates them)
+      hosts:
+        hq-app01:
+          ansible_host: 172.16.20.71
+        hq-app02:
+          ansible_host: 172.16.20.72
     hardened_repos:
       hosts:
         hq-bkr01:

@@ -62,3 +62,48 @@
       - veeam_server_node_services.results | map(attribute='result') | reject('contains', 'VeeamHvIntegrationSvc') | list | length == 0
     fail_msg: "{{ i | to_json }} / nodes: {{ veeam_server_node_services.results | map(attribute='result') | list | to_json }}"
     quiet: true
+
+- name: Read the backup jobs
+  ansible.windows.win_powershell:
+    executable: "{{ veeam_pwsh }}"
+    parameters:
+      HvJob: "{{ veeam_hv_job.name }}"
+      AgentJobs: "{{ veeam_agent_jobs | map(attribute='name') | list }}"
+    script: |
+      param([string]$HvJob, [string[]]$AgentJobs)
+      $ErrorActionPreference = 'Stop'
+      Import-Module Veeam.Backup.PowerShell -WarningAction SilentlyContinue
+      Connect-VBRServer -Server localhost -ForceAcceptTlsCertificate
+      $Ansible.Changed = $false
+      $j = Get-VBRJob -Name $HvJob
+      $o = Get-VBRJobOptions -Job $j
+      $jobs = @(@{
+          name = $j.Name; repo = $j.GetTargetRepository().Name; points = [int]$o.BackupStorageOptions.RetainCycles
+          encrypted = [bool]$o.BackupStorageOptions.StorageEncryptionEnabled; scheduled = [bool]$j.IsScheduleEnabled
+          quiescence = [bool]$o.HvSourceOptions.EnableHvQuiescence; vms = @($j.GetObjectsInJob() | ForEach-Object Name | Sort-Object)
+      })
+      foreach ($name in $AgentJobs) {
+          $a = Get-VBRComputerBackupJob | Where-Object Name -eq $name
+          $jobs += @{
+              name = $a.Name; repo = $a.BackupRepository.Name; points = [int]$a.RetentionPolicy
+              encrypted = [bool]$a.StorageOptions.EncryptionEnabled; scheduled = [bool]$a.ScheduleEnabled
+              app_aware = [bool]$a.ApplicationProcessingEnabled
+          }
+      }
+      $Ansible.Result = $jobs
+  become: true
+  register: veeam_server_jobs
+
+- name: Every job targets the hardened repository, encrypted, with the designed retention and a schedule
+  ansible.builtin.assert:
+    that:
+      - veeam_server_jobs.result | length == 1 + veeam_agent_jobs | length
+      - veeam_server_jobs.result | rejectattr('repo', 'eq', veeam_repo_name) | list | length == 0
+      - veeam_server_jobs.result | rejectattr('points', 'eq', veeam_restore_points) | list | length == 0
+      - veeam_server_jobs.result | rejectattr('encrypted') | list | length == 0
+      - veeam_server_jobs.result | rejectattr('scheduled') | list | length == 0
+      - veeam_server_jobs.result[0].quiescence
+      - veeam_server_jobs.result[0].vms == veeam_hv_job.vms | sort
+      - veeam_server_jobs.result[1:] | rejectattr('app_aware') | list | length == 0
+    fail_msg: "{{ veeam_server_jobs.result | to_json }}"
+    quiet: true

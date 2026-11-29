@@ -1,0 +1,26 @@
+# Hyper-V integration daemons in a Linux guest. hv_vss_daemon lets a Hyper-V production or
+# backup checkpoint freeze the guest's file systems (Veeam: Hyper-V guest quiescence), and
+# hv_kvp_daemon reports the guest's addresses to the host. Ubuntu ships them in
+# linux-cloud-tools, built per kernel.
+- name: Read the running kernel
+  ansible.builtin.command: uname -r
+  register: hv_guest_kernel
+  changed_when: false
+
+- name: Hyper-V integration daemons for the running kernel
+  ansible.builtin.apt:
+    name: ["linux-cloud-tools-{{ hv_guest_kernel.stdout }}", linux-cloud-tools-common]
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 3600
+  notify: Let systemd see the vmbus devices
+
+- name: Apply the udev trigger before starting the daemons
+  ansible.builtin.meta: flush_handlers
+
+- name: Daemons running
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop: [hv-vss-daemon, hv-kvp-daemon]

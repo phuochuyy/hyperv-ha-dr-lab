@@ -57,3 +57,21 @@ veeam_repo_host: "hq-bkr01.{{ ad_domain }}"
 veeam_repo_name: hq-bkr01 hardened
 veeam_repo_immutability_days: 7
 veeam_repo_max_tasks: 2
+
+# Veeam Agent for the servers that are not Hyper-V guests (Proxmox VMs of the companion repo).
+# Deployment account: local admin on those servers. On a DC that means the domain's BUILTIN
+# Administrators, a Tier 0 group, so the Veeam server holding it is a Tier 0 asset (ADR-0004).
+veeam_agent_account: svc-veeam-agent
+veeam_agent_hosts: "{{ groups['domain_controllers'] + groups['file_servers'] }}"
+
+# Jobs (issue #8): everything to the hardened repository, encrypted, 7 restore points.
+veeam_restore_points: 7
+veeam_encryption_hint: Lab backup encryption key (Ansible, secrets.json veeam_encryption_password)
+veeam_hv_job:
+  name: HV hq-hvc01 guests
+  vms: "{{ cluster_guests | map(attribute='name') | list }}"
+  at: "22:00"
+veeam_protection_group: Servers (Veeam Agent)
+veeam_agent_jobs:
+  - { name: AGENT hq-dc01, host: hq-dc01, at: "22:30" } # entire computer, AD application-aware
+  - { name: AGENT hq-fs01, host: hq-fs01, at: "23:00" } # entire computer, file-level restore

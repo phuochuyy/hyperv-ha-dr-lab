@@ -44,11 +44,23 @@ the Proxmox `local` storage and is never committed.
     expires against this clock, and whoever controls AD could otherwise move it forward.
   - **Firewall:** default drop. Veeam's ports are open only from the hosts that use them, and
     SSH only from the admin host.
-- **Jobs:** the clustered nested guests (through the cluster, with CBT), hq-dc01
-  (application-aware, AD) and hq-fs01 (file-level restore). Each job keeps 7 restore points.
-- **Service accounts:** a dedicated domain account for the Hyper-V hosts (`svc-veeam-hv`), with
-  local admin on the nodes only, never a Domain Admin, and marked as not delegable. Its password
-  comes from `scripts/lab-secrets.sh`.
+- **Jobs** (issue #8). All go to the hardened repository, are encrypted (the key's password is in
+  the secrets file only) and keep 7 restore points:
+  - **Hyper-V guests** (hq-app01, hq-app02), through the cluster, on-host, with RCT/CBT:
+    - Hyper-V guest quiescence: the checkpoint has the Linux guests freeze their file systems
+      through `hv_vss_daemon` (role `hv_guest`);
+    - forever-forward incremental with a weekly synthetic full (XFS fast clone).
+  - **hq-dc01 and hq-fs01** are Proxmox VMs, not Hyper-V guests, so they are backed up by
+    **Veeam Agent**, managed by the backup server through a protection group:
+    - the entire computer, with VSS and application-aware processing (AD on the DC);
+    - file-level restore from the file server's backups.
+- **Service accounts:** dedicated, not delegable, passwords from `scripts/lab-secrets.sh`:
+  - `svc-veeam-hv`: local admin on the Hyper-V nodes only, never a Domain Admin;
+  - `svc-veeam-agent`: local admin on hq-dc01 and hq-fs01, to deploy and run Veeam Agent.
+    - On a DC, local admin means the domain's BUILTIN\Administrators: a **Tier 0** credential.
+    - The backup server that stores it is therefore a Tier 0 asset. That is one more reason it
+      is in a workgroup, with no domain logon, and reachable by the repository only on Veeam's
+      ports.
 
 ## Consequences
 
