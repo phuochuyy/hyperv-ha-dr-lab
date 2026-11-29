@@ -1,0 +1,131 @@
+# Architecture
+
+A two-node Hyper-V failover cluster, nested on the Proxmox host. It lives in the HQ site of the
+companion repo [enterprise-ad-network-lab](https://github.com/phuochuyy/enterprise-ad-network-lab):
+
+- **domain:** `corp.huylab.internal`;
+- **DNS and time:** hq-dc01;
+- **firewall:** hq-fw01.
+
+Decisions: [ADR-0002](adr/0002-nested-hyper-v-on-proxmox.md) (nested Hyper-V),
+[ADR-0003](adr/0003-shared-storage-iscsi-lio.md) (shared storage),
+[ADR-0004](adr/0004-backup-veeam-hardened-repository.md) (backup).
+
+## Topology
+
+```mermaid
+flowchart TB
+  subgraph pve["Proxmox host (vmbr10 = HQ trunk)"]
+    subgraph v20["VLAN 20 Servers 172.16.20.0/24 (routed by hq-fw01)"]
+      dc["hq-dc01 .11<br/>AD, DNS, time"]
+      hv1["hq-hv01 .31"]
+      hv2["hq-hv02 .32"]
+      clu(["cluster hq-hvc01 .30"])
+      san["hq-san01 .41<br/>iSCSI target (LIO)"]
+      bkp["hq-bkp01 .51<br/>Veeam B&R CE"]
+      bkr["hq-bkr01 .52<br/>hardened repository"]
+      g["nested guests .71+<br/>(on the CSV)"]
+    end
+    v50["VLAN 50 iSCSI A 172.16.50.0/24 - not routed"]
+    v51["VLAN 51 iSCSI B 172.16.51.0/24 - not routed"]
+    v60["VLAN 60 live migration + cluster 172.16.60.0/24 - not routed"]
+  end
+  hv1 & hv2 --- v50 & v51 --- san
+  hv1 & hv2 --- v60
+  hv1 & hv2 -. "external vSwitch (VM NIC)" .- g
+  bkp -- "backup traffic" --> bkr
+  bkp -- "Hyper-V integration" --> clu
+```
+
+## Hosts
+
+| Host | VMID | Template | vCPU | RAM | Disks | Role |
+| --- | --- | --- | --- | --- | --- | --- |
+| hq-hv01 | 301 | tpl-ws2022-core (9001) | 2, `cpu: host` | 4 GB | 40 GB | Hyper-V node, cluster member |
+| hq-hv02 | 302 | tpl-ws2022-core (9001) | 2, `cpu: host` | 4 GB | 40 GB | Hyper-V node, cluster member |
+| hq-san01 | 311 | tpl-ubuntu-2404 (9004) | 1 | 1 GB | 16 GB + 60 GB data | iSCSI target: CSV LUN and witness LUN |
+| hq-bkp01 | 321 | tpl-ws2022-desktop (9002) | 2 | 4 GB | 60 GB | Veeam Backup & Replication CE: server, console, proxy |
+| hq-bkr01 | 322 | tpl-ubuntu-2404 (9004) | 1 | 1 GB | 16 GB + 80 GB data (XFS) | Veeam hardened repository (immutable) |
+
+Names follow the companion repo's `<site>-<role><nn>` rule, enforced by the `pve-vm` module.
+VMIDs are in the `3xx` range reserved for this repo.
+
+## Networks
+
+| VLAN | Name | Subnet | Gateway | Members | Notes |
+| --- | --- | --- | --- | --- | --- |
+| 20 | Servers | 172.16.20.0/24 | .1 (hq-fw01) | all | Management, domain, Veeam, nested guests |
+| 50 | iSCSI A | 172.16.50.0/24 | - | hv01 .31, hv02 .32, san01 .41 | Storage fabric A, MTU 1500, not routed |
+| 51 | iSCSI B | 172.16.51.0/24 | - | hv01 .31, hv02 .32, san01 .41 | Storage fabric B, not routed (new: the companion repo reserved 50 and 60) |
+| 60 | Live migration | 172.16.60.0/24 | - | hv01 .31, hv02 .32 | Live migration and cluster heartbeat, not routed |
+
+Host addresses end in the same number on every VLAN (hq-hv01 is .31 everywhere), so a capture
+or a log line is readable at a glance.
+
+### NICs per Hyper-V node
+
+| # | Proxmox VLAN | Windows name | Address | Use |
+| --- | --- | --- | --- | --- |
+| 1 | 20 | `Mgmt` | 172.16.20.31/.32, gateway .1, DNS hq-dc01 | Management, domain, cluster client access |
+| 2 | 20 | `VM` | none: bound to the external vSwitch `vSwitch-VM` | Nested guests (VLAN 20), `AllowManagementOS = false` |
+| 3 | 50 | `iSCSI-A` | 172.16.50.31/.32 | MPIO path 1. Not registered in DNS; cluster role None |
+| 4 | 51 | `iSCSI-B` | 172.16.51.31/.32 | MPIO path 2. Not registered in DNS; cluster role None |
+| 5 | 60 | `LiveMigration` | 172.16.60.31/.32 | Cluster only; the only live-migration network |
+
+NICs are identified by their **MAC address**, which is fixed in Terraform, and then renamed by
+Ansible. Windows' own enumeration order is not stable across clones.
+
+## Storage
+
+- **hq-san01** exports two LUNs with LIO (`targetcli`), through one portal per fabric:
+  - **CSV**: 50 GB, holds the nested guests;
+  - **Witness**: 1 GB, the cluster's disk witness.
+- Every node logs in to both portals. Windows **MPIO** with the `Round Robin` policy combines the
+  two sessions into one disk per LUN.
+- **SCSI-3 persistent reservations** are required by Failover Clustering. LIO supports them,
+  and `Test-Cluster` proves it.
+
+## Cluster
+
+- **hq-hvc01** has the name object and the address 172.16.20.30. Its computer account is created
+  by the cluster in `OU=Servers,OU=HQ,OU=CORP`.
+- **Quorum**: node majority plus the disk witness, so either node survives the loss of the other.
+- **Cluster networks**:
+  - Mgmt: cluster and client;
+  - LiveMigration: cluster only, and the live-migration network;
+  - iSCSI A and iSCSI B: none, so the cluster never uses them.
+- **Nested guests**: small Ubuntu VMs, Generation 2 on the CSV, registered as cluster roles.
+  Each has a static address on VLAN 20 from .71 up.
+
+## Backup
+
+- **hq-bkp01** runs Veeam B&R CE. The free edition covers up to 10 workloads, which is enough:
+  the nested guests, hq-dc01 and hq-fs01.
+- **hq-bkr01** is the hardened repository: Ubuntu with an XFS file system (reflink) and
+  **immutability**. Veeam reaches it over SSH with **single-use credentials**: after the first
+  connection the account has no sudo and SSH is closed again.
+- Restore points stay immutable for the configured period. The ransomware drill shows that a
+  compromised backup server cannot delete them.
+
+## RAM budget
+
+Host: 23 GB, of which about 19 GB is usable by guests (Proxmox and the desktop take the rest).
+Profiles are switched with `scripts/lab-profile.sh <profile>`. It starts the profile's VMs in
+order and shuts down the lab VMs that are not in it.
+
+| Profile | VMs | RAM |
+| --- | --- | --- |
+| `core` | hq-fw01, hq-dc01 (companion repo) | 3.5 GB |
+| `cluster` | core + hq-san01, hq-hv01, hq-hv02 | 12.5 GB |
+| `backup` | cluster + hq-fs01, hq-bkp01, hq-bkr01 | 19.5 GB |
+| `ad-lab` | the companion repo's whole lab (to run its tests) | 16.5 GB |
+
+The companion repo's Branch site and clients (br-fw01, br-dc01, br-cl01) and hq-lnx01 are
+stopped in this repo's profiles. Its domain keeps working on hq-dc01 alone. DHCP failover shows
+CommunicationInterrupted until the `ad-lab` profile is started again.
+
+## Admin access path
+
+Automation runs on the Proxmox host (10.10.10.1), the same as in the companion repo. hq-fw01's
+WAN rules let the host reach VLAN 20 on SSH, HTTPS, RDP and WinRM HTTPS. The storage and
+live-migration VLANs cannot be reached from anywhere but their members.
