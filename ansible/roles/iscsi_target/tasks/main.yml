@@ -16,6 +16,16 @@
     update_cache: true
     cache_valid_time: 3600
 
+# Windows registers its persistent reservations with APTPL (persist through power loss): LIO
+# saves them under the target's dbroot, and fails the PR command ("device not ready") when the
+# directory is missing - Ubuntu's package does not create it. Test-Cluster's SCSI-3 PR test failed.
+- name: PR and ALUA state directories under the target's dbroot
+  ansible.builtin.file:
+    path: "/etc/rtslib-fb-target/{{ item }}"
+    state: directory
+    mode: "0700"
+  loop: [pr, alua]
+
 - name: Restore the target configuration at boot
   ansible.builtin.systemd_service:
     name: rtslib-fb-targetctl
