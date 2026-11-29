@@ -1,0 +1,24 @@
+# Backup (issue #7, ADR-0004). Run: scripts/ansible.sh playbooks/backup.yml
+# The hardened repository opens its single-use deployment window only while Veeam's Data Mover
+# is not installed on it, and the last play always closes it.
+- name: Hardened repository (window open if the Data Mover is not deployed yet)
+  hosts: hardened_repos
+  become: true
+  roles:
+    - role: hardened_repo
+      vars:
+        hardened_repo_open_window: true
+
+- name: Veeam Backup & Replication server
+  hosts: backup_servers
+  gather_facts: false
+  roles:
+    - veeam_server
+
+- name: Hardened repository (window closed)
+  hosts: hardened_repos
+  become: true
+  roles:
+    - role: hardened_repo
+      vars:
+        hardened_repo_open_window: false

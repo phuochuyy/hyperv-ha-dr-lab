@@ -1,0 +1,45 @@
+- name: Time from the firewall NTP, not the domain (the server is in a workgroup)
+  ansible.windows.win_powershell:
+    parameters:
+      Peer: "{{ veeam_ntp }}"
+    script: |
+      param([string]$Peer)
+      $ErrorActionPreference = 'Stop'
+      Set-Service w32time -StartupType Automatic
+      if ((Get-Service w32time).Status -ne 'Running') { Start-Service w32time }
+      $cfg = w32tm /query /configuration | Out-String
+      if ($cfg -notmatch "NtpServer: $([regex]::Escape($Peer)),0x8" -or $cfg -notmatch 'Type: NTP') {
+          w32tm /config /manualpeerlist:"$Peer,0x8" /syncfromflags:manual /update | Out-Null
+          $Ansible.Changed = $true
+      }
+      $sample = w32tm /stripchart /computer:$Peer /samples:1 /dataonly | Select-Object -Last 1
+      $offset = [double]($sample -replace '^[^,]+,\s*([+-][\d.]+)s.*$', '$1')
+      if ([math]::Abs($offset) -gt 1) { w32tm /resync /force | Out-Null; $Ansible.Changed = $true }
+      $Ansible.Result = $offset
+  register: veeam_server_time
+
+- name: Primary DNS suffix, so the server knows its FQDN without joining the domain
+  ansible.windows.win_regedit:
+    path: HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters
+    name: "{{ item }}"
+    data: "{{ ad_domain }}"
+  loop: [NV Domain, SearchList]
+  notify: Reboot for the DNS suffix
+
+- name: Static A record in AD DNS (a workgroup host cannot register in a secure zone)
+  ansible.windows.win_powershell:
+    parameters:
+      Zone: "{{ ad_domain }}"
+      Name: "{{ inventory_hostname }}"
+      Ip: "{{ ansible_host }}"
+    script: |
+      param([string]$Zone, [string]$Name, [string]$Ip)
+      $ErrorActionPreference = 'Stop'
+      $rr = Get-DnsServerResourceRecord -ZoneName $Zone -Name $Name -RRType A -ErrorAction SilentlyContinue
+      if ($rr -and @($rr).Count -eq 1 -and $rr.RecordData.IPv4Address.IPAddressToString -eq $Ip) { $Ansible.Changed = $false; return }
+      if ($rr) { $rr | Remove-DnsServerResourceRecord -ZoneName $Zone -Force }
+      Add-DnsServerResourceRecordA -ZoneName $Zone -Name $Name -IPv4Address $Ip -CreatePtr
+  delegate_to: "{{ groups['domain_controllers'][0] }}"
+
+- name: Apply the DNS suffix
+  ansible.builtin.meta: flush_handlers

@@ -1,0 +1,146 @@
+# Unattended installation with Veeam's silent installer and an answer file. The ISO is hot-plugged
+# through the Proxmox API for the installation only and unplugged afterwards.
+- name: Is Veeam Backup & Replication installed?
+  ansible.windows.win_powershell:
+    script: |
+      $svc = Get-Service VeeamBackupSvc -ErrorAction SilentlyContinue
+      $ver = (Get-ItemProperty 'HKLM:\SOFTWARE\Veeam\Veeam Backup and Replication' -ErrorAction SilentlyContinue).CoreVersion
+      $Ansible.Changed = $false
+      $Ansible.Result = @{ installed = [bool]$svc; version = "$ver" }
+  register: veeam_server_installed
+
+- name: Install
+  when: not veeam_server_installed.result.installed
+  block:
+    # Proxmox appends a hot-plugged drive to the boot order (as a pending change); the boot order
+    # is read first and put back after the unplug.
+    - name: Read the VM's boot order
+      ansible.builtin.uri:
+        url: "{{ pve_api }}/qemu/{{ pve_vmid }}/config?current=1"
+        validate_certs: false
+        headers:
+          Authorization: "PVEAPIToken={{ pve_token['full-tokenid'] }}={{ pve_token.value }}"
+      delegate_to: localhost
+      register: veeam_server_vmcfg
+      no_log: true
+
+    - name: Hot-plug the installer ISO
+      ansible.builtin.uri:
+        url: "{{ pve_api }}/qemu/{{ pve_vmid }}/config"
+        method: PUT
+        validate_certs: false
+        headers:
+          Authorization: "PVEAPIToken={{ pve_token['full-tokenid'] }}={{ pve_token.value }}"
+        body_format: form-urlencoded
+        body: "{{ {veeam_iso_slot: veeam_iso ~ ',media=cdrom'} }}"
+      delegate_to: localhost
+      no_log: true
+
+    - name: Find the installer on the CD drive
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          $vol = Get-Volume | Where-Object { $_.DriveType -eq 'CD-ROM' -and $_.FileSystemLabel -like 'VEEAM*' }
+          if (-not $vol) { throw 'Veeam ISO not visible yet' }
+          $Ansible.Changed = $false
+          $Ansible.Result = "$($vol.DriveLetter):"
+      register: veeam_server_cd
+      retries: 12
+      delay: 5
+      until: veeam_server_cd is succeeded
+
+    - name: Answer file
+      ansible.windows.win_template:
+        src: answer.xml.j2
+        dest: C:\Windows\Temp\veeam-answer.xml
+
+    # The result (events, error codes) is written to UnattendedInstallationResult_*.xml in
+    # C:\ProgramData\Veeam\Setup\Temp. Runs with become: a network logon fails the installer.
+    - name: Silent installation (30-60 min)
+      ansible.windows.win_command: >-
+        "{{ veeam_server_cd.result }}\Setup\Silent\Veeam.Silent.Install.exe"
+        /AnswerFile C:\Windows\Temp\veeam-answer.xml
+        /SkipNetworkLogonErrors
+      become: true
+      async: 5400
+      poll: 30
+      register: veeam_server_setup
+      failed_when: false
+
+    - name: Installer result
+      ansible.windows.win_powershell:
+        script: |
+          $f = Get-ChildItem C:\ProgramData\Veeam\Setup\Temp -Filter 'UnattendedInstallationResult_*.xml' -ErrorAction SilentlyContinue |
+              Sort-Object LastWriteTime | Select-Object -Last 1
+          $Ansible.Changed = $false
+          $Ansible.Result = if ($f) { Get-Content $f.FullName -Raw -Encoding Unicode } else { '' }
+      register: veeam_server_result
+
+    - name: The installer succeeded
+      ansible.builtin.assert:
+        that: veeam_server_setup.rc in [0, 3010]
+        fail_msg: "rc={{ veeam_server_setup.rc }} {{ veeam_server_result.result }}"
+        quiet: true
+
+    - name: Reboot if the installer asked for it
+      ansible.windows.win_reboot:
+        reboot_timeout: 1200
+      when: veeam_server_setup.rc == 3010
+
+  always:
+    - name: Remove the answer file
+      ansible.windows.win_file:
+        path: C:\Windows\Temp\veeam-answer.xml
+        state: absent
+
+    # Windows releases the drive a few seconds after it was last used; until then the unplug
+    # fails with "still busy in guest".
+    - name: Unplug the installer ISO
+      ansible.builtin.uri:
+        url: "{{ pve_api }}/qemu/{{ pve_vmid }}/config"
+        method: PUT
+        validate_certs: false
+        headers:
+          Authorization: "PVEAPIToken={{ pve_token['full-tokenid'] }}={{ pve_token.value }}"
+        body_format: form-urlencoded
+        body:
+          delete: "{{ veeam_iso_slot }}"
+        status_code: [200, 400]
+      delegate_to: localhost
+      register: veeam_server_unplug
+      retries: 12
+      delay: 10
+      until: veeam_server_unplug.json.errors is not defined
+      no_log: true
+
+    - name: Put the boot order back
+      ansible.builtin.uri:
+        url: "{{ pve_api }}/qemu/{{ pve_vmid }}/config"
+        method: PUT
+        validate_certs: false
+        headers:
+          Authorization: "PVEAPIToken={{ pve_token['full-tokenid'] }}={{ pve_token.value }}"
+        body_format: form-urlencoded
+        body:
+          boot: "{{ veeam_server_vmcfg.json.data.boot }}"
+      delegate_to: localhost
+      when: veeam_server_vmcfg.json is defined
+      no_log: true
+
+- name: Installed version and services
+  ansible.windows.win_powershell:
+    script: |
+      $Ansible.Changed = $false
+      $Ansible.Result = @{
+          version  = "$((Get-ItemProperty 'HKLM:\SOFTWARE\Veeam\Veeam Backup and Replication' -ErrorAction SilentlyContinue).CoreVersion)"
+          services = @(Get-Service Veeam* | Where-Object StartType -eq 'Automatic' | Where-Object Status -ne 'Running' | ForEach-Object Name)
+      }
+  register: veeam_server_state
+
+- name: Veeam is installed at the expected version, every automatic Veeam service running
+  ansible.builtin.assert:
+    that:
+      - veeam_server_state.result.version is version(veeam_version, '==')
+      - veeam_server_state.result.services | length == 0
+    fail_msg: "{{ veeam_server_state.result | to_json }}"
+    quiet: true

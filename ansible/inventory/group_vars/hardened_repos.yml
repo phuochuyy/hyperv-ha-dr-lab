@@ -1,0 +1,24 @@
+# Veeam hardened repository (ADR-0004). Ansible manages it over SSH with the lab key, from the
+# admin host only (admin_host); Veeam reaches it on its Data Mover ports only.
+ansible_user: ansible
+ansible_ssh_private_key_file: "{{ lab_ssh_key }}"
+
+hardened_repo_disk: /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1 # Terraform's scsi1
+hardened_repo_mount: /mnt/veeamrepo
+hardened_repo_path: /mnt/veeamrepo/backups # the folder Veeam is given
+# Single-use account: Veeam logs on with it once to deploy its Data Mover (and elevates with
+# sudo), never stores it; the role then takes sudo and SSH away and locks the password.
+hardened_repo_user: veeamrepo
+hardened_repo_veeam_server: 172.16.20.51 # hq-bkp01
+# Hosts that send backup data to the repository's Data Mover (ports 2500-3300): the Veeam server,
+# the Hyper-V nodes (on-host proxies) and the hosts backed up by Veeam Agent.
+hardened_repo_data_clients:
+  - 172.16.20.51 # hq-bkp01
+  - 172.16.20.31 # hq-hv01
+  - 172.16.20.32 # hq-hv02
+  - 172.16.20.11 # hq-dc01
+  - 172.16.20.21 # hq-fs01
+# Immutability expires against this host's clock, so it follows the firewall's NTP (the forest's
+# own upstream), not a DC: whoever controls AD could otherwise move the clock forward and expire
+# the restore points early (a "time travel" attack on the immutability period).
+hardened_repo_ntp: 172.16.20.1 # hq-fw01

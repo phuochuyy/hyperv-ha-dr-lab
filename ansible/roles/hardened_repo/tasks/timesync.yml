@@ -1,0 +1,25 @@
+# systemd-timesyncd from hardened_repo_ntp (the firewall, not AD - see group_vars). The image has no drop-in directory (found in the companion repo).
+- name: Drop-in directory for timesyncd
+  ansible.builtin.file:
+    path: /etc/systemd/timesyncd.conf.d
+    state: directory
+    mode: "0755"
+
+- name: NTP server (hardened_repo_ntp)
+  ansible.builtin.copy:
+    dest: /etc/systemd/timesyncd.conf.d/lab.conf
+    content: |
+      [Time]
+      NTP={{ hardened_repo_ntp }}
+      FallbackNTP=
+    mode: "0644"
+  notify: Restart timesyncd
+
+- name: Timesyncd running
+  ansible.builtin.systemd_service:
+    name: systemd-timesyncd
+    enabled: true
+    state: started
+
+- name: Apply the NTP server
+  ansible.builtin.meta: flush_handlers

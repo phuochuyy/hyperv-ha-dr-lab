@@ -24,6 +24,14 @@ the Proxmox `local` storage and is never committed.
 
 - **hq-bkp01**: Windows Server 2022 with the Desktop Experience (the Veeam console needs it). It
   runs the Veeam server, console and proxy, with its own PostgreSQL configuration database.
+  - **Not in the domain:** it stays in a workgroup, and no domain account can log on to it. A
+    compromised domain must not take the backup server with it.
+  - **Sizing:** 4 vCPU and 6 GB. Veeam 13 documents 16 GB as the minimum; this is a deliberate
+    lab deviation (24 GB host, five workloads, one concurrent job). The other platform plug-ins
+    and the Entra ID database are not installed, to save memory.
+  - **Installation:** unattended, with Veeam's silent installer and an answer file (Community
+    Edition: `VBR_LICENSE_FILE=0`). The owner's ISO is hot-plugged through the Proxmox API for the
+    installation only.
 - **hq-bkr01**: an Ubuntu 24.04 **hardened repository**.
   - **Storage:** the data disk is formatted XFS with `reflink=1`, so synthetic full backups use
     block cloning (fast clone).
@@ -32,10 +40,15 @@ the Proxmox `local` storage and is never committed.
     early.
   - **Single-use credentials:** a local user without sudo is used once to deploy the Veeam
     transport service. SSH is then disabled for it.
+  - **Clock:** it syncs from the firewall's NTP, not from a domain controller. Immutability
+    expires against this clock, and whoever controls AD could otherwise move it forward.
+  - **Firewall:** default drop. Veeam's ports are open only from the hosts that use them, and
+    SSH only from the admin host.
 - **Jobs:** the clustered nested guests (through the cluster, with CBT), hq-dc01
   (application-aware, AD) and hq-fs01 (file-level restore). Each job keeps 7 restore points.
-- **Service accounts:** a dedicated domain account for the Hyper-V hosts, with local admin on
-  the nodes only, never a Domain Admin. Its password comes from `scripts/lab-secrets.sh`.
+- **Service accounts:** a dedicated domain account for the Hyper-V hosts (`svc-veeam-hv`), with
+  local admin on the nodes only, never a Domain Admin, and marked as not delegable. Its password
+  comes from `scripts/lab-secrets.sh`.
 
 ## Consequences
 

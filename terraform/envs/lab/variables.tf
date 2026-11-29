@@ -45,3 +45,9 @@ variable "lab_ssh_public_key" {
   type        = string
   default     = ""
 }
+
+variable "ws2022_desktop_template_vm_id" {
+  description = "VMID of the companion repo's Windows Server 2022 Desktop Experience template (tpl-ws2022-desktop)."
+  type        = number
+  default     = 9002
+}
