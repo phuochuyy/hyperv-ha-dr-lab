@@ -51,6 +51,15 @@ names="${!PROFILE[*]}"
 [[ -n "${target}" && -n "${PROFILE[${target}]+x}" ]] || die "usage: $(basename "$0") status|${names// /|}"
 want=" ${PROFILE[${target}]} "
 
+# A VM takes its wall clock from the host when it starts, and the firewalls' ntpd may not fix a
+# large offset (RCA 2026-11-30-forest-clock-drift in the companion repo): start nothing until the
+# host's own clock is NTP-synchronised.
+for _ in $(seq 1 60); do
+  [[ "$(timedatectl show -p NTPSynchronized --value)" == yes ]] && break
+  sleep 5
+done
+[[ "$(timedatectl show -p NTPSynchronized --value)" == yes ]] || die "host clock not NTP-synchronised after 5 min (chronyc tracking)"
+
 # Stop first, so the RAM is free before the profile's VMs start.
 for id in ${LAB_VMS}; do
   [[ "${want}" == *" ${id} "* ]] && continue

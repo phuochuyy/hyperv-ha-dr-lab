@@ -1,0 +1,59 @@
+# Veeam Backup & Replication server (ADR-0004). In a WORKGROUP on purpose: the backup server must
+# not fall with the domain it protects, so no domain account can log on to it. Local
+# Administrator over WinRM; become (runas, same account) for the installer, which needs an
+# interactive-style logon.
+ansible_become_method: runas
+ansible_become_user: Administrator
+ansible_become_password: "{{ lab_secrets.admin_password }}"
+
+veeam_fqdn: "{{ inventory_hostname }}.{{ ad_domain }}"
+veeam_ntp: 172.16.20.1 # hq-fw01, like the hardened repository: not a domain controller
+
+# The owner's installer ISO on Proxmox local storage (never in the repo). Hot-plugged as a SCSI
+# CD-ROM for the installation only (IDE cannot be hot-plugged, and ide2 is the cloud-init drive),
+# then unplugged again.
+veeam_iso: local:iso/VeeamBackupReplication_13.1.2.57.iso
+veeam_iso_slot: scsi5
+veeam_version: 13.1.2.57
+# Community Edition: no licence file. Plug-ins for other platforms are not installed (each adds
+# services and memory), nor the Entra ID database.
+veeam_answer:
+  ACCEPT_EULA: 1
+  ACCEPT_LICENSING_POLICY: 1
+  ACCEPT_THIRDPARTY_LICENSES: 1
+  ACCEPT_REQUIRED_SOFTWARE: 1
+  VBR_LICENSE_FILE: 0 # 0 = Community Edition
+  VBR_LICENSE_AUTOUPDATE: 1 # required for Community Edition
+  VBR_PROACTIVE_SUPPORT: 1 # required for Community Edition
+  VBR_SQLSERVER_INSTALL: 1 # bundled PostgreSQL
+  VBR_ENTRAID_DATABASE_INSTALL: 0
+  VBR_CHECK_UPDATES: 1
+  AHV_INSTALL: 0
+  KVM_INSTALL: 0
+  PVE_INSTALL: 0
+  SCP_INSTALL: 0
+  HPE_INSTALL: 0
+  XEN_INSTALL: 0
+  UHAPI_INSTALL: 0
+  AWS_INSTALL: 0
+  AZURE_INSTALL: 0
+  GCP_INSTALL: 0
+  KASTEN_INSTALL: 0
+  REBOOT_IF_REQUIRED: 0 # the role reboots when Windows asks for it
+
+pve_api: https://127.0.0.1:8006/api2/json/nodes/pve
+pve_token: "{{ lookup('ansible.builtin.file', '~/.config/pve/terraform-token.json') | from_json }}"
+
+# Least privilege for Hyper-V backups (ADR-0004): a plain domain user, local Administrator on the
+# Hyper-V nodes only (what Veeam needs to deploy its components and use VSS), never a Domain
+# Admin, cannot be delegated. Password from scripts/lab-secrets.sh.
+veeam_hv_account: svc-veeam-hv
+veeam_hv_account_ou: "OU=Service Accounts,OU=CORP,{{ ad_domain_dn }}"
+
+# Backup infrastructure in Veeam (role veeam_server, configure.yml).
+veeam_pwsh: C:\Program Files\PowerShell\7\pwsh.exe # Veeam 13's PowerShell module needs PowerShell 7
+veeam_hv_cluster: "hq-hvc01.{{ ad_domain }}"
+veeam_repo_host: "hq-bkr01.{{ ad_domain }}"
+veeam_repo_name: hq-bkr01 hardened
+veeam_repo_immutability_days: 7
+veeam_repo_max_tasks: 2

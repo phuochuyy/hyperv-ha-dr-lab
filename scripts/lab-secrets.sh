@@ -5,6 +5,11 @@
 #
 #   iscsi_chap_secret   one-way CHAP secret of the iSCSI target (hq-san01) for the cluster nodes
 #                       (Windows requires 12-16 characters)
+#   veeam_repo_password  single-use account on the hardened repository (hq-bkr01): used once by
+#                        Veeam to deploy its Data Mover, then locked (ADR-0004)
+#   veeam_hv_password    domain service account CORP\svc-veeam-hv: local admin on the Hyper-V
+#                        nodes only, used by Veeam to back up the cluster
+#   veeam_encryption_password  backup job encryption; without it the backups cannot be read
 set -euo pipefail
 
 SECRETS_FILE="${SECRETS_FILE:-${HOME}/.config/lab/secrets.json}"
@@ -26,7 +31,7 @@ while True:
         print(p); break' "$1"
 }
 
-declare -A SECRETS=([iscsi_chap_secret]=16)
+declare -A SECRETS=([iscsi_chap_secret]=16 [veeam_repo_password]=24 [veeam_hv_password]=24 [veeam_encryption_password]=24)
 added=0
 for name in "${!SECRETS[@]}"; do
   if ! jq -e --arg n "${name}" '.[$n]' "${tmp}" >/dev/null; then

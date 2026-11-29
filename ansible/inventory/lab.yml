@@ -21,8 +21,18 @@ all:
               pve_vmid: 302
               hyperv_node_n: "02"
               hyperv_node_octet: 32
+        backup_servers: # workgroup, not in the domain (ADR-0004)
+          hosts:
+            hq-bkp01:
+              ansible_host: 172.16.20.51
+              pve_vmid: 321
     iscsi_targets:
       hosts:
         hq-san01:
           ansible_host: 172.16.20.41
           pve_vmid: 311
+    hardened_repos:
+      hosts:
+        hq-bkr01:
+          ansible_host: 172.16.20.52
+          pve_vmid: 322

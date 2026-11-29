@@ -1,0 +1,13 @@
+# Veeam Backup & Replication CE server (ADR-0004): base settings, unattended installation from the
+# owner's ISO, then the backup infrastructure as code (configure.yml).
+- name: Base settings (time, DNS name)
+  ansible.builtin.import_tasks: base.yml
+
+- name: Installation
+  ansible.builtin.import_tasks: install.yml
+
+- name: Service account for the Hyper-V cluster
+  ansible.builtin.import_tasks: accounts.yml
+
+- name: Backup infrastructure (cluster, hardened repository)
+  ansible.builtin.import_tasks: configure.yml

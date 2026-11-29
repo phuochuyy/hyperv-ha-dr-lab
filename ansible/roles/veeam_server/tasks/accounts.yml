@@ -1,0 +1,32 @@
+# The service account Veeam uses for the Hyper-V cluster: created in AD, local admin on the
+# nodes only.
+- name: Hyper-V backup service account in AD
+  microsoft.ad.user:
+    name: "{{ veeam_hv_account }}"
+    path: "{{ veeam_hv_account_ou }}"
+    description: Veeam B&R - Hyper-V cluster hq-hvc01 (local admin on the nodes only)
+    password: "{{ lab_secrets.veeam_hv_password }}"
+    update_password: on_create
+    password_never_expires: true
+    state: present
+  delegate_to: "{{ groups['domain_controllers'][0] }}"
+  no_log: true
+
+- name: Sensitive and cannot be delegated (Kerberos never forwards its credentials)
+  ansible.windows.win_powershell:
+    parameters:
+      Name: "{{ veeam_hv_account }}"
+    script: |
+      param([string]$Name)
+      $ErrorActionPreference = 'Stop'
+      $u = Get-ADUser $Name -Properties AccountNotDelegated
+      $Ansible.Changed = -not $u.AccountNotDelegated
+      if ($Ansible.Changed) { Set-ADAccountControl $u -AccountNotDelegated $true }
+  delegate_to: "{{ groups['domain_controllers'][0] }}"
+
+- name: Local Administrator on each Hyper-V node, and nowhere else
+  ansible.windows.win_group_membership:
+    name: Administrators
+    members: ["{{ ad_netbios }}\\{{ veeam_hv_account }}"]
+  delegate_to: "{{ item }}"
+  loop: "{{ groups['hyperv_nodes'] }}"
