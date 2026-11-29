@@ -81,7 +81,10 @@
     script: |
       param([string]$Pdc)
       $ErrorActionPreference = 'Stop'
-      function Get-Offset { [double]((w32tm /stripchart /computer:$Pdc /samples:1 /dataonly | Select-Object -Last 1) -replace '^[^,]+,\s*([+-][\d.]+)s.*$', '$1') }
+      function Get-Offset {
+          $sample = w32tm /stripchart /computer:$Pdc /samples:1 /dataonly | Select-Object -Last 1
+          [double]($sample -replace '^[^,]+,\s*([+-][\d.]+)s.*$', '$1')
+      }
       $before = Get-Offset
       $Ansible.Changed = [math]::Abs($before) -gt 2
       if ($Ansible.Changed) { w32tm /resync /force | Out-Null; Start-Sleep 3 }
