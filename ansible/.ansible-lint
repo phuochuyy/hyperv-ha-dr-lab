@@ -3,6 +3,3 @@ exclude_paths:
   - collections/
   - build/
   - .ansible/
-  # terraform init downloads the companion repo (the pve-vm module source) into .terraform/:
-  # its playbooks are not ours, and their roles do not exist here.
-  - ../terraform/
