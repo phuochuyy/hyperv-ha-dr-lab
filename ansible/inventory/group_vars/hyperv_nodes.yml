@@ -1,0 +1,18 @@
+# Hyper-V nodes (docs/architecture.md, "NICs per Hyper-V node"). Tasks that reach AD or other
+# servers run with become: a WinRM (NTLM) logon carries no reusable credentials (double hop).
+ansible_become_method: runas
+ansible_become_user: "{{ ad_netbios }}\\Administrator" # the DOMAIN admin once joined
+ansible_become_password: "{{ lab_secrets.admin_password }}"
+
+ad_ou: "OU=Servers,OU=HQ,OU=CORP"
+
+# nic = Proxmox net index + 1 = last MAC byte (terraform/envs/lab/hyperv-nodes.tf). subnet: the
+# node gets <subnet>.<hyperv_node_octet>/24 there, no gateway, not registered in DNS.
+hyperv_nics:
+  - { name: Mgmt, nic: 1 }
+  - { name: VM, nic: 2 }
+  - { name: iSCSI-A, nic: 3, subnet: 172.16.50 }
+  - { name: iSCSI-B, nic: 4, subnet: 172.16.51 }
+  - { name: LiveMigration, nic: 5, subnet: 172.16.60 }
+hyperv_vswitch: vSwitch-VM
+hyperv_features: [Hyper-V, Failover-Clustering, Multipath-IO]

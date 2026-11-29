@@ -9,3 +9,15 @@ all:
             hq-dc01:
               ansible_host: 172.16.20.11
               pve_vmid: 201
+        hyperv_nodes:
+          hosts:
+            hq-hv01:
+              ansible_host: 172.16.20.31
+              pve_vmid: 301
+              hyperv_node_n: "01"
+              hyperv_node_octet: 31
+            hq-hv02:
+              ansible_host: 172.16.20.32
+              pve_vmid: 302
+              hyperv_node_n: "02"
+              hyperv_node_octet: 32

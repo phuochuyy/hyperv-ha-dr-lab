@@ -1,0 +1,78 @@
+# A Windows Server Core clone becomes a Hyper-V cluster node: named adapters, storage and live
+# migration addresses, roles, domain membership, the VM switch. Pitfalls: README.md.
+- name: Name the adapters by MAC (enumeration order is not stable across clones)
+  ansible.windows.win_powershell:
+    parameters:
+      Mac: "BC-24-11-03-{{ hyperv_node_n }}-{{ '%02d' | format(item.nic) }}"
+      Name: "{{ item.name }}"
+    script: |
+      param([string]$Mac, [string]$Name)
+      $ErrorActionPreference = 'Stop'
+      $a = Get-NetAdapter -Physical | Where-Object MacAddress -eq $Mac
+      if (-not $a) { throw "no adapter with MAC $Mac" }
+      $Ansible.Changed = $a.Name -ne $Name
+      if ($Ansible.Changed) { Rename-NetAdapter -Name $a.Name -NewName $Name }
+  loop: "{{ hyperv_nics }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Storage and live-migration addresses (no gateway, not in DNS, no NetBIOS)
+  ansible.windows.win_powershell:
+    parameters:
+      Name: "{{ item.name }}"
+      Ip: "{{ item.subnet }}.{{ hyperv_node_octet }}"
+    script: |
+      param([string]$Name, [string]$Ip)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $cur = @(Get-NetIPAddress -InterfaceAlias $Name -AddressFamily IPv4 -ErrorAction SilentlyContinue)
+      if (-not ($cur | Where-Object { $_.IPAddress -eq $Ip -and $_.PrefixLength -eq 24 })) {
+          $cur | Remove-NetIPAddress -Confirm:$false
+          New-NetIPAddress -InterfaceAlias $Name -IPAddress $Ip -PrefixLength 24 | Out-Null
+          $Ansible.Changed = $true
+      }
+      if ((Get-DnsClient -InterfaceAlias $Name).RegisterThisConnectionsAddress) {
+          Set-DnsClient -InterfaceAlias $Name -RegisterThisConnectionsAddress $false; $Ansible.Changed = $true
+      }
+      $idx = (Get-NetAdapter -Name $Name).InterfaceIndex
+      $cfg = Get-CimInstance Win32_NetworkAdapterConfiguration -Filter "InterfaceIndex=$idx"
+      if ($cfg.TcpipNetbiosOptions -ne 2) { # 2 = NetBIOS over TCP/IP disabled
+          $cfg | Invoke-CimMethod -MethodName SetTcpipNetbios -Arguments @{ TcpipNetbiosOptions = [uint32]2 } | Out-Null
+          $Ansible.Changed = $true
+      }
+  loop: "{{ hyperv_nics | selectattr('subnet', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.name }} {{ item.subnet }}.{{ hyperv_node_octet }}"
+
+- name: Hyper-V, Failover Clustering and MPIO
+  ansible.windows.win_feature:
+    name: "{{ hyperv_features }}"
+    include_management_tools: true
+  register: hyperv_node_features
+
+- name: Reboot for the Hyper-V hypervisor
+  ansible.windows.win_reboot:
+    reboot_timeout: 900
+  when: hyperv_node_features.reboot_required
+
+- name: Join the domain (computer account in the OU from ad_ou)
+  microsoft.ad.membership:
+    dns_domain_name: "{{ ad_domain }}"
+    domain_admin_user: "Administrator@{{ ad_domain }}"
+    domain_admin_password: "{{ lab_secrets.admin_password }}"
+    domain_ou_path: "{{ ad_ou }},{{ ad_domain_dn }}"
+    state: domain
+    reboot: true
+
+- name: External switch for the nested guests, on the VM adapter only
+  ansible.windows.win_powershell:
+    parameters:
+      Switch: "{{ hyperv_vswitch }}"
+    script: |
+      param([string]$Switch)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = -not (Get-VMSwitch -Name $Switch -ErrorAction SilentlyContinue)
+      if ($Ansible.Changed) { New-VMSwitch -Name $Switch -NetAdapterName VM -AllowManagementOS $false | Out-Null }
+
+- name: Verify the node
+  ansible.builtin.import_tasks: verify.yml
