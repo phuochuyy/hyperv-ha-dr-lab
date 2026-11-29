@@ -74,5 +74,22 @@
       $Ansible.Changed = -not (Get-VMSwitch -Name $Switch -ErrorAction SilentlyContinue)
       if ($Ansible.Changed) { New-VMSwitch -Name $Switch -NetAdapterName VM -AllowManagementOS $false | Out-Null }
 
+- name: Clock in step with the PDC (Kerberos and the cluster need it; README pitfall 4)
+  ansible.windows.win_powershell:
+    parameters:
+      Pdc: "{{ groups['domain_controllers'][0] }}.{{ ad_domain }}"
+    script: |
+      param([string]$Pdc)
+      $ErrorActionPreference = 'Stop'
+      function Get-Offset {
+          $sample = w32tm /stripchart /computer:$Pdc /samples:1 /dataonly | Select-Object -Last 1
+          [double]($sample -replace '^[^,]+,\s*([+-][\d.]+)s.*$', '$1')
+      }
+      $before = Get-Offset
+      $Ansible.Changed = [math]::Abs($before) -gt 2
+      if ($Ansible.Changed) { w32tm /resync /force | Out-Null; Start-Sleep 3 }
+      $Ansible.Result = @{ before = $before; after = (Get-Offset) }
+  register: hyperv_node_clock
+
 - name: Verify the node
   ansible.builtin.import_tasks: verify.yml

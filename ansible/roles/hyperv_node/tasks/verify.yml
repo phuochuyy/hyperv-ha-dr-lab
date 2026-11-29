@@ -36,6 +36,7 @@
       - s.features | sort == hyperv_features | sort
       - s.domain == ad_domain
       - s.vmms == 'Running'
+      - (hyperv_node_clock.result.after | float | abs) < 2
       - "s.switches == [{'name': hyperv_vswitch, 'type': 'External', 'mgmt': false}]"
     fail_msg: "{{ s | to_json }}"
     quiet: true

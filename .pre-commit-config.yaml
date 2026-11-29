@@ -21,6 +21,17 @@ repos:
     hooks:
       - id: gitleaks
 
+  # Before the terraform hooks: terraform_validate's init downloads the companion repo (the
+  # pve-vm module source) into terraform/envs/lab/.terraform/, and ansible-lint would lint its
+  # playbooks too (roles not found).
+  - repo: https://github.com/ansible/ansible-lint
+    rev: v26.11.1
+    hooks:
+      - id: ansible-lint
+        files: ^ansible/
+        args: [--project-dir, ansible]
+        language_version: python3
+
   - repo: https://github.com/antonbabenko/pre-commit-terraform
     rev: v1.109.5
     hooks:
@@ -45,11 +56,3 @@ repos:
     hooks:
       - id: shellcheck
         args: [-x] # follow sourced helpers such as scripts/media/_common.sh
-
-  - repo: https://github.com/ansible/ansible-lint
-    rev: v26.11.1
-    hooks:
-      - id: ansible-lint
-        files: ^ansible/
-        args: [--project-dir, ansible]
-        language_version: python3

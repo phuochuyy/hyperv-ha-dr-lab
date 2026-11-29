@@ -1,0 +1,6 @@
+{
+  "iqn": "{{ iscsi_target_iqn }}",
+  "portals": [{% for f in iscsi_fabrics %}"{{ f.subnet }}.{{ f.target_octet }}"{{ "," if not loop.last }}{% endfor %}],
+  "luns": [{% for l in iscsi_luns %}{"name": "{{ l.name }}", "device": "/dev/{{ iscsi_vg }}/{{ l.name }}"}{{ "," if not loop.last }}{% endfor %}],
+  "acls": [{% for h in groups['hyperv_nodes'] %}{"iqn": "{{ iscsi_initiator_iqn_prefix }}{{ h }}.{{ ad_domain }}", "user": "{{ h }}", "password": "{{ lab_secrets.iscsi_chap_secret }}"}{{ "," if not loop.last }}{% endfor %}]
+}

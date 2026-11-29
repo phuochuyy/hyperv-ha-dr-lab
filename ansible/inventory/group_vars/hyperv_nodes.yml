@@ -16,3 +16,8 @@ hyperv_nics:
   - { name: LiveMigration, nic: 5, subnet: 172.16.60 }
 hyperv_vswitch: vSwitch-VM
 hyperv_features: [Hyper-V, Failover-Clustering, Multipath-IO]
+
+# iSCSI initiator and MPIO timers for fast path failover (role iscsi_initiator, README). Defaults
+# held I/O for 34 s when a fabric was unplugged - longer than a Linux guest's 30 s SCSI timeout;
+# with these, 24 s (scripts/storage-path-test.sh).
+iscsi_initiator_params: { EnableNOPOut: 1, LinkDownTime: 5 }
