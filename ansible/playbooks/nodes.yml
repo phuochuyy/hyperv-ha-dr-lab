@@ -1,0 +1,6 @@
+# Hyper-V cluster nodes (issue #3). Run: scripts/ansible.sh playbooks/nodes.yml
+- name: Hyper-V nodes
+  hosts: hyperv_nodes
+  gather_facts: false
+  roles:
+    - hyperv_node
