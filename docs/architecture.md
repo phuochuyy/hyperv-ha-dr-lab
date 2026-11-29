@@ -92,7 +92,9 @@ Ansible. Windows' own enumeration order is not stable across clones.
 
 - **hq-hvc01** has the name object and the address 172.16.20.30. Its computer account is created
   by the cluster in `OU=Servers,OU=HQ,OU=CORP`.
-- **Quorum**: node majority plus the disk witness, so either node survives the loss of the other.
+- **Quorum**: node majority plus the disk witness, so either node survives the loss of the other
+  (reported as `Majority` with witness `Witness`: dynamic quorum).
+- **Validation**: `Test-Cluster` passes with no failed category ([report](cluster/validation-report.md)).
 - **Cluster networks**:
   - Mgmt: cluster and client;
   - LiveMigration: cluster only, and the live-migration network;

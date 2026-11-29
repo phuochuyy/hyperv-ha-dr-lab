@@ -1,0 +1,119 @@
+# Failover cluster hq-hvc01 on the Hyper-V nodes (issue #5). Cluster-wide steps run once, on the
+# first node, as the domain admin (become): they reach AD and the other node (double hop).
+- name: Cluster-wide configuration (first node)
+  when: inventory_hostname == groups['hyperv_nodes'][0]
+  become: true
+  block:
+    - name: Validate before creating the cluster (fails on any failed category)
+      ansible.windows.win_powershell:
+        parameters:
+          Name: "{{ cluster_name }}"
+          Nodes: "{{ groups['hyperv_nodes'] | join(',') }}"
+          Report: "{{ cluster_validation_report }}"
+        script: |
+          param([string]$Name, [string]$Nodes, [string]$Report)
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+          if (Get-Cluster -Name $Name -ErrorAction SilentlyContinue) { $Ansible.Result = @{ skipped = 'cluster exists' }; return }
+          New-Item -ItemType Directory -Force (Split-Path $Report) | Out-Null
+          $r = Test-Cluster -Node ($Nodes -split ',') -ReportName $Report -WarningAction SilentlyContinue
+          $txt = (Get-Content $r.FullName -Raw) -replace '<[^>]+>', ' ' -replace '\s+', ' '
+          $summary = [regex]::Match($txt, 'Results by Category Name Result Summary Description (.*?) Hyper-V Configuration Name').Groups[1].Value
+          $cats = [ordered]@{}
+          $pattern = '(Hyper-V Configuration|Inventory|Network|Storage|System Configuration) (Success|Warning|Failed|Canceled)'
+          foreach ($m in [regex]::Matches($summary, $pattern)) {
+              $cats[$m.Groups[1].Value] = $m.Groups[2].Value
+          }
+          $Ansible.Result = @{ categories = $cats; report = $r.FullName }
+          if ($cats.Count -ne 5) { throw "could not read the validation summary from $($r.FullName)" }
+          $bad = @($cats.Keys | Where-Object { $cats[$_] -notin 'Success', 'Warning' })
+          if ($bad) { throw "validation failed: $(($bad | ForEach-Object { "$_ = $($cats[$_])" }) -join ', ') - see $($r.FullName)" }
+      register: failover_cluster_validation
+
+    - name: Create the cluster (no storage yet)
+      ansible.windows.win_powershell:
+        parameters:
+          Name: "{{ cluster_name }}"
+          Nodes: "{{ groups['hyperv_nodes'] | join(',') }}"
+          Ip: "{{ cluster_ip }}"
+        script: |
+          param([string]$Name, [string]$Nodes, [string]$Ip)
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = -not (Get-Cluster -Name $Name -ErrorAction SilentlyContinue)
+          if ($Ansible.Changed) {
+              New-Cluster -Name $Name -Node ($Nodes -split ',') -StaticAddress $Ip -NoStorage -WarningAction SilentlyContinue | Out-Null
+          }
+
+    - name: Shared disks - add, name by size, CSV and disk witness
+      ansible.windows.win_powershell:
+        parameters:
+          LunsJson: "{{ iscsi_luns | to_json }}"
+          Mount: "{{ cluster_csv_mount }}"
+        script: |
+          param([string]$LunsJson, [string]$Mount)
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+          $avail = @(Get-ClusterAvailableDisk -ErrorAction SilentlyContinue)
+          if ($avail) { $avail | Add-ClusterDisk | Out-Null; $Ansible.Changed = $true }
+          $luns = @($LunsJson | ConvertFrom-Json | ForEach-Object { $_ })
+          $unnamed = @(Get-ClusterResource | Where-Object { $_.ResourceType -eq 'Physical Disk' -and $_.Name -notin $luns.label })
+          if ($unnamed) {
+              # Only the owner sees a disk's size and GPT id: bring the new disks here first.
+              Get-ClusterGroup 'Available Storage' | Move-ClusterGroup -Node $env:COMPUTERNAME | Out-Null
+              foreach ($res in $unnamed) {
+                  $guid = ($res | Get-ClusterParameter DiskIdGuid).Value
+                  $disk = Get-Disk | Where-Object { $_.Guid -and ($_.Guid -eq $guid -or "{$($_.Guid)}" -eq $guid) }
+                  if (-not $disk) { throw "no local disk for cluster resource $($res.Name) ($guid)" }
+                  $lun = $luns | Where-Object { [math]::Abs($disk.Size - [int64]$_.size_gb * 1GB) -lt 1GB }
+                  if (-not $lun) { throw "no LUN of $([math]::Round($disk.Size / 1GB)) GB for $($res.Name)" }
+                  $res.Name = $lun.label; $Ansible.Changed = $true
+              }
+          }
+          $q = Get-ClusterQuorum
+          if ("$($q.QuorumResource)" -ne 'Witness') { Set-ClusterQuorum -DiskWitness Witness | Out-Null; $Ansible.Changed = $true }
+          if (-not (Get-ClusterSharedVolume -Name CSV -ErrorAction SilentlyContinue)) {
+              Add-ClusterSharedVolume -Name CSV | Out-Null; $Ansible.Changed = $true
+          }
+          $path = (Get-ClusterSharedVolume -Name CSV).SharedVolumeInfo.FriendlyVolumeName
+          if ($path -ne $Mount) { Rename-Item $path (Split-Path $Mount -Leaf); $Ansible.Changed = $true }
+
+    - name: Cluster networks - names and roles; live migration on its own network only
+      ansible.windows.win_powershell:
+        parameters:
+          NetsJson: "{{ cluster_networks | to_json }}"
+        script: |
+          param([string]$NetsJson)
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+          $want = @($NetsJson | ConvertFrom-Json | ForEach-Object { $_ })
+          foreach ($n in Get-ClusterNetwork) {
+              $w = $want | Where-Object subnet -eq $n.Address
+              if (-not $w) { throw "unexpected cluster network $($n.Name) $($n.Address)" }
+              if ($n.Name -ne $w.name) { $n.Name = $w.name; $Ansible.Changed = $true }
+              if ([int]$n.Role -ne [int]$w.role) { $n.Role = [int]$w.role; $Ansible.Changed = $true }
+          }
+          $lm = (Get-ClusterNetwork | Where-Object Name -in @($want | Where-Object live_migration | ForEach-Object name)).Id
+          $exclude = (@(Get-ClusterNetwork | Where-Object Id -notin $lm | ForEach-Object Id) | Sort-Object) -join ';'
+          $vmType = Get-ClusterResourceType -Name 'Virtual Machine'
+          if (($vmType | Get-ClusterParameter MigrationExcludeNetworks).Value -ne $exclude) {
+              $vmType | Set-ClusterParameter -Name MigrationExcludeNetworks -Value $exclude
+              $Ansible.Changed = $true
+          }
+
+- name: Hyper-V default paths on the CSV (every node)
+  ansible.windows.win_powershell:
+    parameters:
+      Mount: "{{ cluster_csv_mount }}"
+    script: |
+      param([string]$Mount)
+      $ErrorActionPreference = 'Stop'
+      $vm = Join-Path $Mount 'Hyper-V'; $vhd = Join-Path $vm 'Virtual Hard Disks'
+      $h = Get-VMHost
+      $Ansible.Changed = $h.VirtualMachinePath -ne $vm -or $h.VirtualHardDiskPath -ne $vhd
+      if ($Ansible.Changed) {
+          New-Item -ItemType Directory -Force $vhd | Out-Null
+          Set-VMHost -VirtualMachinePath $vm -VirtualHardDiskPath $vhd
+      }
+
+- name: Verify the cluster
+  ansible.builtin.import_tasks: verify.yml

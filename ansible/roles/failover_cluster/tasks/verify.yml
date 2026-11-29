@@ -1,0 +1,50 @@
+- name: Read the cluster state
+  become: true # the cluster cmdlets reach the cluster over RPC: a double hop without it
+  ansible.windows.win_powershell:
+    depth: 4
+    parameters:
+      Name: "{{ cluster_name }}"
+    script: |
+      param([string]$Name)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $q = Get-ClusterQuorum -Cluster $Name
+      $csv = Get-ClusterSharedVolume -Cluster $Name -Name CSV -ErrorAction SilentlyContinue
+      $vmType = Get-ClusterResourceType -Cluster $Name -Name 'Virtual Machine'
+      $nets = @(Get-ClusterNetwork -Cluster $Name)
+      $lmIds = @($nets | Where-Object { $_.Id -notin (($vmType | Get-ClusterParameter MigrationExcludeNetworks).Value -split ';') } | ForEach-Object Name)
+      $res = @(Get-ClusterResource -Cluster $Name)
+      [pscustomobject]@{
+          nodes = @(Get-ClusterNode -Cluster $Name | ForEach-Object { "$($_.Name)=$($_.State)" } | Sort-Object)
+          ip = @($res | Where-Object ResourceType -eq 'IP Address' | ForEach-Object { "$(($_ | Get-ClusterParameter Address).Value)=$($_.State)" })
+          quorum = "$($q.QuorumType)"; witness = "$($q.QuorumResource)"
+          csv = if ($csv) { "$($csv.State) $($csv.SharedVolumeInfo.FriendlyVolumeName)" } else { 'missing' }
+          disks = @($res | Where-Object ResourceType -eq 'Physical Disk' | ForEach-Object { "$($_.Name)=$($_.State)" } | Sort-Object)
+          networks = @($nets | ForEach-Object { "$($_.Name) $($_.Address) role=$([int]$_.Role) $($_.State)" } | Sort-Object)
+          live_migration = $lmIds
+          dns = @(Resolve-DnsName "$Name.$((Get-CimInstance Win32_ComputerSystem).Domain)" -Type A -ErrorAction SilentlyContinue | ForEach-Object IPAddress)
+          vmhost = "$((Get-VMHost).VirtualMachinePath)"
+      }
+  register: failover_cluster_state
+
+- name: The cluster is as designed
+  vars:
+    s: "{{ failover_cluster_state.output[0] }}"
+    expected_networks: >-
+      {% for n in cluster_networks | sort(attribute='name') %}{{ n.name }} {{ n.subnet }} role={{ n.role }} Up{{ '|' if not loop.last }}{% endfor %}
+  ansible.builtin.assert:
+    that:
+      - s.nodes == groups['hyperv_nodes'] | map('regex_replace', '$', '=Up') | sort
+      - s.ip == [cluster_ip ~ '=Online']
+      # Since 2012 R2 (dynamic quorum) the type reads "Majority" also with a witness; the witness
+      # is the resource below.
+      - s.quorum == 'Majority'
+      - s.witness == 'Witness'
+      - s.csv == 'Online ' ~ cluster_csv_mount
+      - "'Witness=Online' in s.disks"
+      - s.networks | join('|') == expected_networks
+      - s.live_migration == cluster_networks | selectattr('live_migration', 'defined') | map(attribute='name') | list
+      - s.dns == [cluster_ip]
+      - s.vmhost == cluster_csv_mount ~ '\Hyper-V'
+    fail_msg: "{{ s | to_json }}"
+    quiet: true
