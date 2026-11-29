@@ -1,0 +1,41 @@
+# Read the node's state back and assert it; the playbook fails on any drift.
+- name: Read the node state
+  ansible.windows.win_powershell:
+    depth: 4 # default 2 turns the nested adapter tables into strings
+    script: |
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $cs = Get-CimInstance Win32_ComputerSystem
+      $sw = Get-VMSwitch -ErrorAction SilentlyContinue
+      [pscustomobject]@{
+          adapters = @(Get-NetAdapter -Physical | Sort-Object MacAddress | ForEach-Object {
+              $ip = @(Get-NetIPAddress -InterfaceIndex $_.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+                      Where-Object PrefixOrigin -ne 'WellKnown' | ForEach-Object IPAddress)
+              @{ name = $_.Name; mac = $_.MacAddress; status = "$($_.Status)"; ip = $ip
+                 dns = [bool](Get-DnsClient -InterfaceIndex $_.ifIndex -ErrorAction SilentlyContinue).RegisterThisConnectionsAddress }
+          })
+          features = @(Get-WindowsFeature Hyper-V, Failover-Clustering, Multipath-IO | Where-Object Installed | ForEach-Object Name)
+          domain = if ($cs.PartOfDomain) { $cs.Domain } else { '' }
+          vmms = "$((Get-Service vmms).Status)"
+          switches = @($sw | ForEach-Object { @{ name = $_.Name; type = "$($_.SwitchType)"; mgmt = $_.AllowManagementOS } })
+      }
+  register: hyperv_node_state
+
+- name: The node is as designed
+  vars:
+    s: "{{ hyperv_node_state.output[0] }}"
+    by_name: "{{ s.adapters | items2dict(key_name='name', value_name='ip') }}"
+  ansible.builtin.assert:
+    that:
+      - s.adapters | map(attribute='name') | list == hyperv_nics | map(attribute='name') | list
+      - s.adapters | selectattr('status', 'ne', 'Up') | list | length == 0
+      - by_name['Mgmt'] == [ansible_host]
+      - by_name['VM'] == []
+      - (hyperv_nics | selectattr('subnet', 'defined') | map(attribute='name') | list)
+        is subset(s.adapters | selectattr('dns', 'equalto', false) | map(attribute='name') | list)
+      - s.features | sort == hyperv_features | sort
+      - s.domain == ad_domain
+      - s.vmms == 'Running'
+      - "s.switches == [{'name': hyperv_vswitch, 'type': 'External', 'mgmt': false}]"
+    fail_msg: "{{ s | to_json }}"
+    quiet: true
