@@ -1,0 +1,6 @@
+# Failover cluster hq-hvc01 (issue #5). Run: scripts/ansible.sh playbooks/cluster.yml
+- name: The failover cluster
+  hosts: hyperv_nodes
+  gather_facts: false
+  roles:
+    - failover_cluster

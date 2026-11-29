@@ -14,3 +14,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 - Hyper-V nodes hq-hv01/hq-hv02 (Terraform with the companion module pinned at `modules/pve-vm/v1.1.1`, cpu host, five NICs with fixed MACs) and role `hyperv_node` (adapters named by MAC, storage and live-migration addresses, Hyper-V + Failover Clustering + MPIO, domain join, external VM switch, state verification)
 - Shared storage: hq-san01 (Ubuntu, LIO via rtslib, applied as code), LVM-backed LUNs, two fabrics; role `iscsi_initiator` on the nodes (MPIO, persistent CHAP sessions per fabric, failover timers); `scripts/storage-path-test.sh` unplugs each fabric during verified I/O (`docs/storage/path-failover-report.md`)
 - `scripts/lab-secrets.sh`: generates this repo's secrets (iSCSI CHAP) into the shared secrets file
+- Failover cluster hq-hvc01 (role `failover_cluster`): Test-Cluster gate before creation, CSV and disk witness by size, cluster network names and roles, live migration on VLAN 60 only, Hyper-V paths on the CSV; `scripts/cluster-report.sh` (`docs/cluster/validation-report.md`)
+
+### Fixed
+
+- iSCSI target: SCSI-3 persistent reservations failed ("device not ready") because LIO's APTPL directory `pr/` did not exist on Ubuntu

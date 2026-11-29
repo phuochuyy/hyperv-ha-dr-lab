@@ -21,3 +21,15 @@ hyperv_features: [Hyper-V, Failover-Clustering, Multipath-IO]
 # held I/O for 34 s when a fabric was unplugged - longer than a Linux guest's 30 s SCSI timeout;
 # with these, 24 s (scripts/storage-path-test.sh).
 iscsi_initiator_params: { EnableNOPOut: 1, LinkDownTime: 5 }
+
+# Failover cluster (docs/architecture.md, "Cluster"). Networks are matched by subnet; role
+# 0 = none (storage), 1 = cluster only, 3 = cluster and client.
+cluster_name: hq-hvc01
+cluster_ip: 172.16.20.30
+cluster_networks:
+  - { subnet: 172.16.20.0, name: Mgmt, role: 3 }
+  - { subnet: 172.16.60.0, name: LiveMigration, role: 1, live_migration: true }
+  - { subnet: 172.16.50.0, name: iSCSI-A, role: 0 }
+  - { subnet: 172.16.51.0, name: iSCSI-B, role: 0 }
+cluster_csv_mount: C:\ClusterStorage\CSV
+cluster_validation_report: C:\Windows\Cluster\Reports\hq-hvc01-validation
