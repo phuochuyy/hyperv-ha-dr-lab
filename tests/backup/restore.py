@@ -49,6 +49,25 @@ def veeam(win: Win, body: str) -> dict:
     return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
 
 
+HV_RUN = (f"$s = Start-VBRJob -Job (Get-VBRJob -Name '{HV_JOB}'); \"result=$($s.Result)\"; "
+          "\"seconds=$([int]($s.EndTime - $s.CreationTime).TotalSeconds)\"; "
+          "\"warnings=$(($s.GetTaskSessions() | ForEach-Object { $_.Logger.GetLog().UpdatedRecords } | "
+          "Where-Object { $_.Status -ne 'ESucceeded' -and $_.Title -notmatch '^Processing finished' } | ForEach-Object Title) -join ' / ')\"")
+# After a full VM restore the VM's disks are new: RCT has no change data for them, so the next
+# backup reads the whole disk once and warns. That warning, and only that one, is expected.
+CBT_RESET = "Cannot use CBT"
+
+
+def hv_ok(r: dict) -> bool:
+    warnings = [w for w in r.get("warnings", "").split(" / ") if w]
+    return r.get("result") == "Success" or (r.get("result") == "Warning" and all(CBT_RESET in w for w in warnings))
+
+
+def hv_observed(r: dict) -> str:
+    note = " (CBT reset after a full VM restore: whole disk read once)" if r.get("result") == "Warning" and hv_ok(r) else ""
+    return f"{r.get('result')} in {r.get('seconds')} s{note}" + ("" if hv_ok(r) else f"; {r.get('warnings', '')[:160]}")
+
+
 def main(report_file: str) -> int:
     bkp = Win("hq-bkp01", "172.16.20.51", timeout=3600)
     fs = Win(FS["name"], FS["ip"])
@@ -77,9 +96,8 @@ def main(report_file: str) -> int:
 
     # 2. Backups.
     event(f"backup: {HV_JOB}")
-    r = veeam(bkp, f"$s = Start-VBRJob -Job (Get-VBRJob -Name '{HV_JOB}'); \"result=$($s.Result)\"; "
-                   "\"seconds=$([int]($s.EndTime - $s.CreationTime).TotalSeconds)\"")
-    record(r.get("result") == "Success", f"backup job '{HV_JOB}'", f"{r.get('result')} in {r.get('seconds')} s")
+    r = veeam(bkp, HV_RUN)
+    record(hv_ok(r), f"backup job '{HV_JOB}'", hv_observed(r))
     event(f"backup: {FS_JOB}")
     r = veeam(bkp, f"Start-VBRComputerBackupJob -Job (Get-VBRComputerBackupJob | Where-Object Name -eq '{FS_JOB}') | Out-Null; "
                    f"$s = Get-VBRComputerBackupJobSession | Where-Object Name -eq '{FS_JOB}' | Sort-Object CreationTime | Select-Object -Last 1; "
@@ -126,11 +144,16 @@ def main(report_file: str) -> int:
     event("post-restore: playbooks/workloads.yml converges the cluster role")
     run = subprocess.run([os.path.join(HERE, "..", "..", "scripts", "ansible.sh"), "playbooks/workloads.yml", "--limit", "hyperv_nodes"],
                          capture_output=True, text=True)
-    recap = " ".join(line.split(":", 1)[1].split()[:4] for line in run.stdout.splitlines()
-                     if line.startswith(NODE["name"]) and ":" in line) or run.stdout[-200:]
+    recap = next((" ".join(line.split(":", 1)[1].split()[:4]) for line in run.stdout.splitlines()
+                  if line.startswith(NODE["name"]) and ":" in line), run.stdout[-200:])
     after = node.ps(f"(Get-ClusterOwnerNode -Group '{GUEST['name']}').OwnerNodes.Name -join ','")
     record(run.returncode == 0 and after == "hq-hv01,hq-hv02", "cluster role settings converged after the restore",
            f"preferred owners '{owners or 'none'}' -> '{after}' ({NODE['name']}: {recap})")
+
+    # The backup chain continues after the restore.
+    event(f"backup after the restore: {HV_JOB}")
+    r = veeam(bkp, HV_RUN)
+    record(hv_ok(r), f"backup job '{HV_JOB}' after the restore (chain continues)", hv_observed(r))
 
     # 5. File-level restore to the original location.
     event(f"file-level restore: {FS['marker']} on {FS['name']}")

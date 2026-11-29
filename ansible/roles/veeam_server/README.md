@@ -56,3 +56,9 @@ Evidence:
     The next `playbooks/workloads.yml` run reports `changed` on hq-app01 and sets the owners back
     (hq-hv01, then hq-hv02); the run after that is `changed=0`. Run it after every full VM
     restore.
+14. **The first backup after a full VM restore warns *Cannot use CBT*.**
+    - The restored VM has new disk files, and Hyper-V's RCT has no change data for them. Veeam
+      reads the whole disk once (*There is no change tracking data available associated with
+      the specified change tracking identifier*) and the job ends with a Warning.
+    - The next run uses CBT again.
+    - The restore test accepts this warning, and only this one, after a restore.
