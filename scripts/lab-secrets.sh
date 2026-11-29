@@ -9,6 +9,8 @@
 #                        Veeam to deploy its Data Mover, then locked (ADR-0004)
 #   veeam_hv_password    domain service account CORP\svc-veeam-hv: local admin on the Hyper-V
 #                        nodes only, used by Veeam to back up the cluster
+#   veeam_agent_password  domain service account CORP\svc-veeam-agent: local admin on hq-dc01
+#                        and hq-fs01, used by Veeam to deploy and run Veeam Agent
 #   veeam_encryption_password  backup job encryption; without it the backups cannot be read
 set -euo pipefail
 
@@ -31,7 +33,7 @@ while True:
         print(p); break' "$1"
 }
 
-declare -A SECRETS=([iscsi_chap_secret]=16 [veeam_repo_password]=24 [veeam_hv_password]=24 [veeam_encryption_password]=24)
+declare -A SECRETS=([iscsi_chap_secret]=16 [veeam_repo_password]=24 [veeam_hv_password]=24 [veeam_encryption_password]=24 [veeam_agent_password]=24)
 added=0
 for name in "${!SECRETS[@]}"; do
   if ! jq -e --arg n "${name}" '.[$n]' "${tmp}" >/dev/null; then
