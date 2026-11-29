@@ -8,13 +8,21 @@
     password: "{{ lab_secrets.veeam_hv_password }}"
     update_password: on_create
     password_never_expires: true
-    attributes:
-      set:
-        # ADS_UF_NOT_DELEGATED: Kerberos never forwards this account's credentials.
-        userAccountControl: "{{ 512 + 65536 + 1048576 }}"
     state: present
   delegate_to: "{{ groups['domain_controllers'][0] }}"
   no_log: true
+
+- name: Sensitive and cannot be delegated (Kerberos never forwards its credentials)
+  ansible.windows.win_powershell:
+    parameters:
+      Name: "{{ veeam_hv_account }}"
+    script: |
+      param([string]$Name)
+      $ErrorActionPreference = 'Stop'
+      $u = Get-ADUser $Name -Properties AccountNotDelegated
+      $Ansible.Changed = -not $u.AccountNotDelegated
+      if ($Ansible.Changed) { Set-ADAccountControl $u -AccountNotDelegated $true }
+  delegate_to: "{{ groups['domain_controllers'][0] }}"
 
 - name: Local Administrator on each Hyper-V node, and nowhere else
   ansible.windows.win_group_membership:

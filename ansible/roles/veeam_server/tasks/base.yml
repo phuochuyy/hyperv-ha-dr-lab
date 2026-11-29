@@ -5,6 +5,7 @@
     script: |
       param([string]$Peer)
       $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
       Set-Service w32time -StartupType Automatic
       if ((Get-Service w32time).Status -ne 'Running') { Start-Service w32time }
       $cfg = w32tm /query /configuration | Out-String
@@ -26,12 +27,12 @@
   loop: [NV Domain, SearchList]
   notify: Reboot for the DNS suffix
 
-- name: Static A record in AD DNS (a workgroup host cannot register in a secure zone)
+- name: Static A records in AD DNS for the backup hosts (not domain members, no secure updates)
   ansible.windows.win_powershell:
     parameters:
       Zone: "{{ ad_domain }}"
-      Name: "{{ inventory_hostname }}"
-      Ip: "{{ ansible_host }}"
+      Name: "{{ item }}"
+      Ip: "{{ hostvars[item].ansible_host }}"
     script: |
       param([string]$Zone, [string]$Name, [string]$Ip)
       $ErrorActionPreference = 'Stop'
@@ -40,6 +41,7 @@
       if ($rr) { $rr | Remove-DnsServerResourceRecord -ZoneName $Zone -Force }
       Add-DnsServerResourceRecordA -ZoneName $Zone -Name $Name -IPv4Address $Ip -CreatePtr
   delegate_to: "{{ groups['domain_controllers'][0] }}"
+  loop: "{{ [inventory_hostname] + groups['hardened_repos'] }}"
 
 - name: Apply the DNS suffix
   ansible.builtin.meta: flush_handlers

@@ -1,6 +1,7 @@
 # Backup (issue #7, ADR-0004). Run: scripts/ansible.sh playbooks/backup.yml
 # The hardened repository opens its single-use deployment window only while Veeam's Data Mover
-# is not installed on it, and the last play always closes it.
+# is not installed on it. The window must close even when the Veeam play fails: a failure there is
+# recorded (rescue), the window is closed, and the run fails at the end.
 - name: Hardened repository (window open if the Data Mover is not deployed yet)
   hosts: hardened_repos
   become: true
@@ -12,8 +13,16 @@
 - name: Veeam Backup & Replication server
   hosts: backup_servers
   gather_facts: false
-  roles:
-    - veeam_server
+  tasks:
+    - name: Veeam server role (failures are reported after the window is closed)
+      block:
+        - name: Apply role veeam_server
+          ansible.builtin.include_role:
+            name: veeam_server
+      rescue:
+        - name: Record the failure
+          ansible.builtin.set_fact:
+            backup_failed_task: "{{ ansible_failed_task.name }}"
 
 - name: Hardened repository (window closed)
   hosts: hardened_repos
@@ -22,3 +31,13 @@
     - role: hardened_repo
       vars:
         hardened_repo_open_window: false
+
+- name: Report a failure of the Veeam play
+  hosts: backup_servers
+  gather_facts: false
+  tasks:
+    - name: The Veeam play succeeded
+      ansible.builtin.assert:
+        that: backup_failed_task is not defined
+        fail_msg: "Veeam play failed at task: {{ backup_failed_task | default('') }} (output above)"
+        quiet: true

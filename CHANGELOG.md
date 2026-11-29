@@ -17,7 +17,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 - Failover cluster hq-hvc01 (role `failover_cluster`): Test-Cluster gate before creation, CSV and disk witness by size, cluster network names and roles, live migration on VLAN 60 only, Hyper-V paths on the CSV; `scripts/cluster-report.sh` (`docs/cluster/validation-report.md`)
 - Clustered workloads: guest images on hq-san01 (role `guest_images`: checksum-verified Ubuntu cloud image to VHDX, NoCloud seeds with a 180 s disk timeout, read-only HTTP on VLAN 20) and highly available Generation 2 guests hq-app01/hq-app02 on the CSV (role `clustered_guests`); `scripts/cluster-failover-test.sh`: live migration under continuous ping and a hard node power-off (`docs/cluster/failover-test-report.md`)
 - Cluster: VM compute resiliency period 30 s (default 240 s delayed the failover of a dead node's VMs by 4 min)
+- Backup (issue #7): hq-bkp01 and hq-bkr01 (Terraform); role `hardened_repo` (XFS reflink, nftables default drop, SSH from the admin host only, single-use account with a deployment window that always closes, clock from the firewall measured by SNTP); role `veeam_server` (workgroup server, unattended Veeam B&R 13 CE install from the owner's ISO hot-plugged through the Proxmox API, least-privilege `svc-veeam-hv`, cluster hq-hvc01 and an immutable hardened repository as code); `scripts/backup-hardening-test.sh` (`docs/backup/hardened-repo-report.md`)
+- `scripts/lab-profile.sh` starts VMs only when the host clock is NTP-synchronised
 
 ### Fixed
 
+- Node clock guardrail (issue #3) synchronised the nodes to the PDC while the whole forest ran 42 min behind UTC: the host had been suspended and every VM clock froze with it (companion repo RCA 2026-11-30). The backup hosts now follow the firewall's NTP, which follows the host's chrony
 - iSCSI target: SCSI-3 persistent reservations failed ("device not ready") because LIO's APTPL directory `pr/` did not exist on Ubuntu

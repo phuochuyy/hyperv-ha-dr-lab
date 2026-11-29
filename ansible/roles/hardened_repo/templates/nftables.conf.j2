@@ -20,6 +20,7 @@ table inet filter {
 {% if hardened_repo_window %}
     ip saddr {{ hardened_repo_veeam_server }} tcp dport 22 accept comment "deployment window: Data Mover install"
 {% endif %}
+    ip saddr {{ hardened_repo_veeam_server }} tcp dport 6160 accept comment "Veeam Installer service (deploys and upgrades components)"
     ip saddr {{ hardened_repo_veeam_server }} tcp dport 6162 accept comment "Veeam Data Mover control"
     ip saddr @data_clients tcp dport 2500-3300 accept comment "Veeam data transfer"
     counter log prefix "nft-drop: " level info limit rate 10/minute drop

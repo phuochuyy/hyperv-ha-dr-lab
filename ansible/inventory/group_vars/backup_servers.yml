@@ -49,3 +49,11 @@ pve_token: "{{ lookup('ansible.builtin.file', '~/.config/pve/terraform-token.jso
 # Admin, cannot be delegated. Password from scripts/lab-secrets.sh.
 veeam_hv_account: svc-veeam-hv
 veeam_hv_account_ou: "OU=Service Accounts,OU=CORP,{{ ad_domain_dn }}"
+
+# Backup infrastructure in Veeam (role veeam_server, configure.yml).
+veeam_pwsh: C:\Program Files\PowerShell\7\pwsh.exe # Veeam 13's PowerShell module needs PowerShell 7
+veeam_hv_cluster: "hq-hvc01.{{ ad_domain }}"
+veeam_repo_host: "hq-bkr01.{{ ad_domain }}"
+veeam_repo_name: hq-bkr01 hardened
+veeam_repo_immutability_days: 7
+veeam_repo_max_tasks: 2

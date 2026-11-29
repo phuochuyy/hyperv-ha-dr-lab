@@ -4,9 +4,8 @@
   ansible.windows.win_powershell:
     script: |
       $svc = Get-Service VeeamBackupSvc -ErrorAction SilentlyContinue
-      $ver = (Get-ItemProperty 'HKLM:\SOFTWARE\Veeam\Veeam Backup and Replication' -ErrorAction SilentlyContinue).CoreVersion
       $Ansible.Changed = $false
-      $Ansible.Result = @{ installed = [bool]$svc; version = "$ver" }
+      $Ansible.Result = @{ installed = [bool]$svc }
   register: veeam_server_installed
 
 - name: Install
@@ -132,7 +131,7 @@
     script: |
       $Ansible.Changed = $false
       $Ansible.Result = @{
-          version  = "$((Get-ItemProperty 'HKLM:\SOFTWARE\Veeam\Veeam Backup and Replication' -ErrorAction SilentlyContinue).CoreVersion)"
+          version  = "$((Get-Item 'C:\Program Files\Veeam\Backup and Replication\Backup\Veeam.Backup.Service.exe').VersionInfo.ProductVersion)"
           services = @(Get-Service Veeam* | Where-Object StartType -eq 'Automatic' | Where-Object Status -ne 'Running' | ForEach-Object Name)
       }
   register: veeam_server_state

@@ -8,3 +8,6 @@
 
 - name: Service account for the Hyper-V cluster
   ansible.builtin.import_tasks: accounts.yml
+
+- name: Backup infrastructure (cluster, hardened repository)
+  ansible.builtin.import_tasks: configure.yml
