@@ -15,6 +15,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 - Shared storage: hq-san01 (Ubuntu, LIO via rtslib, applied as code), LVM-backed LUNs, two fabrics; role `iscsi_initiator` on the nodes (MPIO, persistent CHAP sessions per fabric, failover timers); `scripts/storage-path-test.sh` unplugs each fabric during verified I/O (`docs/storage/path-failover-report.md`)
 - `scripts/lab-secrets.sh`: generates this repo's secrets (iSCSI CHAP) into the shared secrets file
 - Failover cluster hq-hvc01 (role `failover_cluster`): Test-Cluster gate before creation, CSV and disk witness by size, cluster network names and roles, live migration on VLAN 60 only, Hyper-V paths on the CSV; `scripts/cluster-report.sh` (`docs/cluster/validation-report.md`)
+- Clustered workloads: guest images on hq-san01 (role `guest_images`: checksum-verified Ubuntu cloud image to VHDX, NoCloud seeds with a 180 s disk timeout, read-only HTTP on VLAN 20) and highly available Generation 2 guests hq-app01/hq-app02 on the CSV (role `clustered_guests`); `scripts/cluster-failover-test.sh`: live migration under continuous ping and a hard node power-off (`docs/cluster/failover-test-report.md`)
+- Cluster: VM compute resiliency period 30 s (default 240 s delayed the failover of a dead node's VMs by 4 min)
 
 ### Fixed
 

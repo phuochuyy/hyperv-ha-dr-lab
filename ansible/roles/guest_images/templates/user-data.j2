@@ -1,0 +1,21 @@
+#cloud-config
+# {{ ansible_managed }} (role guest_images) - guest {{ guest.name }}
+hostname: {{ guest.name }}
+fqdn: {{ guest.name }}.{{ ad_domain }}
+users:
+  - name: ansible
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    shell: /bin/bash
+    lock_passwd: true
+    ssh_authorized_keys:
+      - {{ lookup('ansible.builtin.file', lab_ssh_key ~ '.pub') }}
+ssh_pwauth: false
+write_files:
+  # A storage path failover holds I/O for ~24 s (docs/storage/path-failover-report.md), close to
+  # the kernel's default 30 s SCSI command timeout - give the guest's disks 180 s, as vendors do
+  # for SAN-backed VMs, so a failover never turns the root file system read-only.
+  - path: /etc/udev/rules.d/99-disk-timeout.rules
+    content: |
+      ACTION=="add|change", SUBSYSTEM=="scsi", ATTR{type}=="0", ATTR{timeout}="180"
+runcmd:
+  - [sh, -c, 'for t in /sys/class/scsi_disk/*/device/timeout; do echo 180 > "$t"; done']

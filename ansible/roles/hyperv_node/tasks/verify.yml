@@ -29,7 +29,8 @@
     that:
       - s.adapters | map(attribute='name') | list == hyperv_nics | map(attribute='name') | list
       - s.adapters | selectattr('status', 'ne', 'Up') | list | length == 0
-      - by_name['Mgmt'] == [ansible_host]
+      # The cluster's own address (cluster_ip) sits on Mgmt of whichever node owns the core group.
+      - by_name['Mgmt'] | difference([cluster_ip | default('')]) == [ansible_host]
       - by_name['VM'] == []
       - (hyperv_nics | selectattr('subnet', 'defined') | map(attribute='name') | list)
         is subset(s.adapters | selectattr('dns', 'equalto', false) | map(attribute='name') | list)

@@ -99,8 +99,12 @@ Ansible. Windows' own enumeration order is not stable across clones.
   - Mgmt: cluster and client;
   - LiveMigration: cluster only, and the live-migration network;
   - iSCSI A and iSCSI B: none, so the cluster never uses them.
-- **Nested guests**: small Ubuntu VMs, Generation 2 on the CSV, registered as cluster roles.
-  Each has a static address on VLAN 20 from .71 up.
+- **Nested guests**: hq-app01 (.71, prefers hq-hv01) and hq-app02 (.72, prefers hq-hv02). Small
+  Ubuntu VMs (512 MB), Generation 2 on the CSV, registered as cluster roles. They are built from
+  the official cloud image staged on hq-san01, and their disk timeout is 180 s.
+- **Failover**: a node is declared Down after about 15 s (heartbeat 1 s × 20). Its VMs restart on the
+  other node once the resiliency period (30 s, not the default 240 s) expires
+  ([report](cluster/failover-test-report.md)).
 
 ## Backup
 

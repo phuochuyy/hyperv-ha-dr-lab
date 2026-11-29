@@ -77,6 +77,17 @@
           $path = (Get-ClusterSharedVolume -Name CSV).SharedVolumeInfo.FriendlyVolumeName
           if ($path -ne $Mount) { Rename-Item $path (Split-Path $Mount -Leaf); $Ansible.Changed = $true }
 
+    - name: VM compute resiliency period
+      ansible.windows.win_powershell:
+        parameters:
+          Period: "{{ cluster_resiliency_period }}"
+        script: |
+          param([int]$Period)
+          $ErrorActionPreference = 'Stop'
+          $c = Get-Cluster
+          $Ansible.Changed = $c.ResiliencyDefaultPeriod -ne $Period
+          if ($Ansible.Changed) { $c.ResiliencyDefaultPeriod = $Period }
+
     - name: Cluster networks - names and roles; live migration on its own network only
       ansible.windows.win_powershell:
         parameters:

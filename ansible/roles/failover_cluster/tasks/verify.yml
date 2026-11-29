@@ -24,6 +24,7 @@
           live_migration = $lmIds
           dns = @(Resolve-DnsName "$Name.$((Get-CimInstance Win32_ComputerSystem).Domain)" -Type A -ErrorAction SilentlyContinue | ForEach-Object IPAddress)
           vmhost = "$((Get-VMHost).VirtualMachinePath)"
+          resiliency = (Get-Cluster -Name $Name).ResiliencyDefaultPeriod
       }
   register: failover_cluster_state
 
@@ -46,5 +47,6 @@
       - s.live_migration == cluster_networks | selectattr('live_migration', 'defined') | map(attribute='name') | list
       - s.dns == [cluster_ip]
       - s.vmhost == cluster_csv_mount ~ '\Hyper-V'
+      - s.resiliency == cluster_resiliency_period
     fail_msg: "{{ s | to_json }}"
     quiet: true
