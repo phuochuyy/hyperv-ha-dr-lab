@@ -10,7 +10,8 @@
    - delete the file from the share.
 4. Full VM restore of hq-app01 to its original location. The VM is re-registered as a cluster
    role and powered on. RTO is measured from the start of the restore until the guest answers
-   SSH with the original marker.
+   SSH with the original marker. Then `playbooks/workloads.yml` puts the cluster role's settings
+   back (Veeam registers the restored VM as a new role with default owners).
 5. File-level restore of the marker to its original location on hq-fs01, from the agent backup.
    The SHA-256 must match.
 
@@ -120,6 +121,16 @@ def main(report_file: str) -> int:
     state = node.ps(f"$g = Get-ClusterGroup -Name '{GUEST['name']}' -ErrorAction SilentlyContinue; "
                     "\"$($g.State) $($g.OwnerNode)\"")
     record(state.startswith("Online"), f"{GUEST['name']} is a clustered role again, online", state or "not in the cluster")
+    # Veeam re-registers the restored VM as a new cluster role with default owners: converge it.
+    owners = node.ps(f"(Get-ClusterOwnerNode -Group '{GUEST['name']}').OwnerNodes.Name -join ','")
+    event("post-restore: playbooks/workloads.yml converges the cluster role")
+    run = subprocess.run([os.path.join(HERE, "..", "..", "scripts", "ansible.sh"), "playbooks/workloads.yml", "--limit", "hyperv_nodes"],
+                         capture_output=True, text=True)
+    recap = " ".join(line.split(":", 1)[1].split()[:4] for line in run.stdout.splitlines()
+                     if line.startswith(NODE["name"]) and ":" in line) or run.stdout[-200:]
+    after = node.ps(f"(Get-ClusterOwnerNode -Group '{GUEST['name']}').OwnerNodes.Name -join ','")
+    record(run.returncode == 0 and after == "hq-hv01,hq-hv02", "cluster role settings converged after the restore",
+           f"preferred owners '{owners or 'none'}' -> '{after}' ({NODE['name']}: {recap})")
 
     # 5. File-level restore to the original location.
     event(f"file-level restore: {FS['marker']} on {FS['name']}")
