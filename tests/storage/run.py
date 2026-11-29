@@ -30,7 +30,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 NODE = {"name": "hq-hv01", "ip": "172.16.20.31", "vmid": 301}
 FABRICS = [("iSCSI-A", "net2"), ("iSCSI-B", "net3")]  # Windows adapter, Proxmox NIC
 LUN_GB = 50  # the CSV LUN
-DRIVE = "S"
 SCHEDULE = 40  # seconds per phase: steady, A down, recover, B down, recover
 DURATION = SCHEDULE * 5 + 20
 # At most a Linux guest's default 30 s SCSI command timeout: a longer stall can turn a guest's
@@ -39,10 +38,11 @@ MAX_STALL_MS = 30_000
 
 WRITER = r"""
 $ErrorActionPreference = 'Stop'
+# Write through the volume's GUID path: no drive letter to add or remove. Removing an access path
+# at the end once blocked for 43 min (Storage Management API) while MPIO was re-adding a path.
 $disk = Get-Disk | Where-Object { $_.BusType -eq 'iSCSI' -and [math]::Abs($_.Size - %LUN%GB) -lt 1GB }
-$part = Get-Partition -DiskNumber $disk.Number | Where-Object Type -eq 'Basic'
-if (-not (Test-Path '%DRIVE%:\')) { $part | Add-PartitionAccessPath -AccessPath '%DRIVE%:\' }
-$dir = '%DRIVE%:\pathtest'; New-Item -ItemType Directory -Force $dir | Out-Null
+$vol = Get-Partition -DiskNumber $disk.Number | Where-Object Type -eq 'Basic' | Get-Volume
+$dir = Join-Path $vol.Path 'pathtest'; [IO.Directory]::CreateDirectory($dir) | Out-Null
 $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
 $sha = [Security.Cryptography.SHA256]::Create()
 $buf = New-Object byte[] (4MB); $ops = 0; $errors = @(); $max = 0; $slow = @()
@@ -63,18 +63,18 @@ try {
         $ops++
     }
 } finally {
-    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
-    $part | Remove-PartitionAccessPath -AccessPath '%DRIVE%:\' -ErrorAction SilentlyContinue
+    [IO.Directory]::Delete($dir, $true)
 }
 @{ ops = $ops; mib = $ops * 4; errors = $errors; max_ms = [int]$max; slow = $slow } | ConvertTo-Json -Compress
-""".replace("%LUN%", str(LUN_GB)).replace("%DRIVE%", DRIVE).replace("%DURATION%", str(DURATION))
+""".replace("%LUN%", str(LUN_GB)).replace("%DURATION%", str(DURATION))
 
 # MPIO disks from WMI, paths from "mpclaim -s -d <n>". Not mpclaim's summary table: while a path
 # changes it fails to query a disk ("QuerySingle failed ... Error 37") and leaves it out.
 PATHS = r"""
 $out = foreach ($i in (Get-CimInstance -Namespace root\wmi -ClassName MPIO_DISK_INFO).DriveInfo) {
     $n = $i.Name -replace '\D'
-    "mpio${n}: optimized=$([regex]::Matches((mpclaim -s -d $n | Out-String), '\d{16} Active/Optimized').Count)"
+    $states = [regex]::Matches((mpclaim -s -d $n | Out-String), '\d{16} (\S+)') | ForEach-Object { $_.Groups[1].Value }
+    "mpio${n}: optimized=$(@($states | Where-Object { $_ -eq 'Active/Optimized' }).Count) states=$($states -join ',')"
 }
 $out -join '; '
 """
@@ -104,8 +104,11 @@ def main(report_file: str) -> int:
         rows.append((ok, check, observed))
         print(f"    [{'PASS' if ok else 'FAIL'}] {check} - {observed}", flush=True)
 
+    last_paths = {"raw": ""}
+
     def optimized() -> list[int]:
-        return [int(x) for x in re.findall(r"optimized=(\d+)", probe.ps(PATHS))]
+        last_paths["raw"] = probe.ps(PATHS)
+        return [int(x) for x in re.findall(r"optimized=(\d+)", last_paths["raw"])]
 
     def nic_bytes() -> dict:
         out = probe.ps("Get-NetAdapterStatistics -Name iSCSI-A, iSCSI-B | ForEach-Object { \"$($_.Name)=$($_.SentBytes + $_.ReceivedBytes)\" }")
@@ -146,7 +149,7 @@ def main(report_file: str) -> int:
                     break
                 time.sleep(3)
             record(back == [2, 2], f"{nic} back: both paths active/optimized again",
-                   f"after {time.time() - start:.0f} s" if back == [2, 2] else f"optimized per disk {back}")
+                   f"after {time.time() - start:.0f} s" if back == [2, 2] else f"after 120 s: {last_paths['raw']}")
             time.sleep(max(0, SCHEDULE * 1.25 - (time.time() - start)))
     finally:
         for net, value in original.items():

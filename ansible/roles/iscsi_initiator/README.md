@@ -40,3 +40,10 @@ verified write-through I/O, each fabric's NIC is unplugged (Proxmox `link_down`)
    ownership.
 7. **`New-Object IO.FileStream` with string enum arguments is ambiguous** in Windows PowerShell
    5.1 (*Multiple ambiguous overloads*). The test's writer casts every argument.
+8. **Storage cmdlets can block while MPIO re-adds a path.** In one run, the test writer's
+   `Remove-PartitionAccessPath` at the end returned only after 43 min. In the same run, the
+   restored iSCSI-B path was not back to Active/Optimized within 120 s, even though MPIO logged
+   *Added device* 4 s after the cable came back. The writer now goes through the volume's
+   `\\?\Volume{GUID}\` path and calls no storage cmdlet while paths change. Every run since has
+   passed. The cause of the slow path is not proven, so the test records the raw per-path states
+   if it happens again.
