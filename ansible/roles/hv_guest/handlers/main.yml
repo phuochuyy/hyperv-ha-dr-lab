@@ -1,0 +1,5 @@
+# The units bind to the vmbus devices, which systemd only sees once udev has tagged them: a
+# fresh install leaves them "inactive (dead)" with a failed dependency until a reboot.
+- name: Let systemd see the vmbus devices
+  ansible.builtin.command: udevadm trigger --subsystem-match=misc --action=add
+  changed_when: true

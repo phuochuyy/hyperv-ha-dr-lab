@@ -1,0 +1,169 @@
+# Backup jobs as code (issue #8): every job to the hardened repository, encrypted, with the same
+# retention. Each task converges the existing job to the desired settings, so a change to a job
+# variable is applied on the next run.
+
+- name: Encryption key (the password stays in secrets.json; Veeam keeps only the key)
+  ansible.windows.win_powershell:
+    executable: "{{ veeam_pwsh }}"
+    parameters:
+      Hint: "{{ veeam_encryption_hint }}"
+      Password: "{{ lab_secrets.veeam_encryption_password }}"
+    script: |
+      param([string]$Hint, [string]$Password)
+      $ErrorActionPreference = 'Stop'
+      Import-Module Veeam.Backup.PowerShell -WarningAction SilentlyContinue
+      Connect-VBRServer -Server localhost -ForceAcceptTlsCertificate
+      $Ansible.Changed = $false
+      if (-not (Get-VBREncryptionKey | Where-Object Description -eq $Hint)) {
+          Add-VBREncryptionKey -Password (ConvertTo-SecureString $Password -AsPlainText -Force) -Description $Hint | Out-Null
+          $Ansible.Changed = $true
+      }
+  become: true
+  no_log: true
+
+- name: Hyper-V job for the clustered guests
+  ansible.windows.win_powershell:
+    executable: "{{ veeam_pwsh }}"
+    parameters:
+      Name: "{{ veeam_hv_job.name }}"
+      Vms: "{{ veeam_hv_job.vms }}"
+      At: "{{ veeam_hv_job.at }}"
+      Cluster: "{{ veeam_hv_cluster }}"
+      Repo: "{{ veeam_repo_name }}"
+      Hint: "{{ veeam_encryption_hint }}"
+      Points: "{{ veeam_restore_points }}"
+    script: |
+      param([string]$Name, [string[]]$Vms, [string]$At, [string]$Cluster, [string]$Repo, [string]$Hint, [int]$Points)
+      $ErrorActionPreference = 'Stop'
+      Import-Module Veeam.Backup.PowerShell -WarningAction SilentlyContinue
+      Connect-VBRServer -Server localhost -ForceAcceptTlsCertificate
+      $Ansible.Changed = $false
+      $changes = @()
+      $key = Get-VBREncryptionKey | Where-Object Description -eq $Hint
+      $job = Get-VBRJob -Name $Name
+      if (-not $job) {
+          $server = Get-VBRServer -Type HvCluster -Name $Cluster
+          $entities = foreach ($vm in $Vms) { Find-VBRHvEntity -Server $server -Name $vm }
+          if (@($entities).Count -ne $Vms.Count) { throw "found $(@($entities).Count) of $($Vms.Count) VMs on $Cluster" }
+          Add-VBRHvBackupJob -Name $Name -Entity $entities -BackupRepository (Get-VBRBackupRepository -Name $Repo) `
+              -EncryptionKey $key -Description 'Managed by Ansible' | Out-Null
+          $job = Get-VBRJob -Name $Name
+          $changes += 'created'
+      }
+      $o = Get-VBRJobOptions -Job $job
+      if ($o.BackupStorageOptions.RetainCycles -ne $Points) {
+          $o.BackupStorageOptions.RetainCycles = $Points
+          Set-VBRJobOptions -Job $job -Options $o | Out-Null
+          $changes += "retention $Points"
+      }
+      if (-not $job.UserCryptoKey -or -not (Get-VBRJobOptions -Job $job).BackupStorageOptions.StorageEncryptionEnabled) {
+          Set-VBRJobAdvancedStorageOptions -Job $job -EnableEncryption $true -EncryptionKey $key | Out-Null
+          $changes += 'encryption'
+      }
+      # On-host backup: the nodes' own Data Mover reads the VMs (off-host needs hardware VSS on a SAN).
+      # Hyper-V guest quiescence: the checkpoint asks the guest's VSS integration to freeze its file
+      # systems (hv_vss_daemon in the Linux guests, role hv_guest), instead of a crash-consistent one.
+      $o = Get-VBRJobOptions -Job $job
+      if ($o.HvSourceOptions.OffHostBackup -or -not $o.HvSourceOptions.EnableHvQuiescence) {
+          $o.HvSourceOptions.OffHostBackup = $false
+          $o.HvSourceOptions.EnableHvQuiescence = $true
+          Set-VBRJobOptions -Job $job -Options $o | Out-Null
+          $changes += 'on-host, guest quiescence'
+      }
+      $sched = $job.ScheduleOptions.OptionsDaily
+      if (-not $job.IsScheduleEnabled -or -not $sched.Enabled -or $sched.TimeLocal.ToString('HH:mm') -ne $At) {
+          Set-VBRJobSchedule -Job $job -Daily -At $At | Out-Null
+          Enable-VBRJobSchedule -Job $job | Out-Null
+          $changes += "daily $At"
+      }
+      $Ansible.Changed = $changes.Count -gt 0
+      $Ansible.Result = $changes
+  become: true
+
+# Veeam Agent for hq-dc01 and hq-fs01 (Proxmox VMs, not Hyper-V guests): a protection group with
+# the deployment account deploys and manages the agents; one job per server.
+- name: Credentials for the agent deployment account
+  ansible.windows.win_powershell:
+    executable: "{{ veeam_pwsh }}"
+    parameters:
+      User: "{{ ad_netbios }}\\{{ veeam_agent_account }}"
+      Password: "{{ lab_secrets.veeam_agent_password }}"
+    script: |
+      param([string]$User, [string]$Password)
+      $ErrorActionPreference = 'Stop'
+      Import-Module Veeam.Backup.PowerShell -WarningAction SilentlyContinue
+      Connect-VBRServer -Server localhost -ForceAcceptTlsCertificate
+      $Ansible.Changed = $false
+      if (-not (Get-VBRCredentials | Where-Object UserName -eq $User)) {
+          Add-VBRCredentials -User $User -Password $Password -Description 'Veeam Agent deployment (Ansible)' | Out-Null
+          $Ansible.Changed = $true
+      }
+  become: true
+  no_log: true
+
+- name: Protection group for the agent hosts (deploys Veeam Agent)
+  ansible.windows.win_powershell:
+    executable: "{{ veeam_pwsh }}"
+    parameters:
+      Name: "{{ veeam_protection_group }}"
+      Hosts: "{{ veeam_agent_hosts | map('regex_replace', '$', '.' ~ ad_domain) | list }}"
+      User: "{{ ad_netbios }}\\{{ veeam_agent_account }}"
+    script: |
+      param([string]$Name, [string[]]$Hosts, [string]$User)
+      $ErrorActionPreference = 'Stop'
+      Import-Module Veeam.Backup.PowerShell -WarningAction SilentlyContinue
+      Connect-VBRServer -Server localhost -ForceAcceptTlsCertificate
+      $Ansible.Changed = $false
+      # Get-VBR...-Name throws when nothing matches: filter the list instead.
+      $pg = Get-VBRProtectionGroup | Where-Object Name -eq $Name
+      if (-not $pg) {
+          $cred = Get-VBRCredentials | Where-Object UserName -eq $User | Select-Object -First 1
+          $custom = foreach ($h in $Hosts) { New-VBRIndividualComputerCustomCredentials -HostName $h -Credentials $cred }
+          $pg = Add-VBRProtectionGroup -Name $Name -Description 'Managed by Ansible' `
+              -Container (New-VBRIndividualComputerContainer -CustomCredentials $custom) `
+              -DeploymentOptions (New-VBRProtectionGroupDeploymentOptions -InstallAgent -UpgradeAutomatically)
+          $Ansible.Changed = $true
+      }
+      $pending = @(Get-VBRDiscoveredComputer -ProtectionGroup $pg | Where-Object { "$($_.AgentStatus)" -ne 'Installed' })
+      if ($Ansible.Changed -or $pending.Count -gt 0) {
+          Rescan-VBREntity -Entity $pg -Wait | Out-Null
+          $Ansible.Changed = $true
+      }
+      $Ansible.Result = @(Get-VBRDiscoveredComputer -ProtectionGroup $pg | ForEach-Object { "$($_.Name) $($_.AgentStatus) $($_.AgentVersion)" })
+  become: true
+  register: veeam_server_pg
+
+- name: Agent jobs, one per server (entire computer; the DC with application-aware processing)
+  ansible.windows.win_powershell:
+    executable: "{{ veeam_pwsh }}"
+    parameters:
+      Name: "{{ item.name }}"
+      Computer: "{{ item.host }}.{{ ad_domain }}"
+      At: "{{ item.at }}"
+      Group: "{{ veeam_protection_group }}"
+      Repo: "{{ veeam_repo_name }}"
+      Hint: "{{ veeam_encryption_hint }}"
+      Points: "{{ veeam_restore_points }}"
+    script: |
+      param([string]$Name, [string]$Computer, [string]$At, [string]$Group, [string]$Repo, [string]$Hint, [int]$Points)
+      $ErrorActionPreference = 'Stop'
+      Import-Module Veeam.Backup.PowerShell -WarningAction SilentlyContinue
+      Connect-VBRServer -Server localhost -ForceAcceptTlsCertificate
+      $Ansible.Changed = $false
+      if (Get-VBRComputerBackupJob | Where-Object Name -eq $Name) { return }
+      $comp = Get-VBRDiscoveredComputer -ProtectionGroup (Get-VBRProtectionGroup | Where-Object Name -eq $Group) | Where-Object Name -eq $Computer
+      if (-not $comp) { throw "$Computer not discovered in $Group" }
+      $key = Get-VBREncryptionKey | Where-Object Description -eq $Hint
+      $daily = New-VBRDailyOptions -Type Everyday -Period ([TimeSpan]::Parse($At))
+      $app = New-VBRApplicationProcessingOptions -BackupObject $comp -OSPlatform Windows -Enable -GeneralTransactionLogAction PerformCopyOnly
+      Add-VBRComputerBackupJob -OSPlatform Windows -Type Server -Mode ManagedByBackupServer -Name $Name `
+          -Description 'Managed by Ansible' -BackupObject $comp -BackupType EntireComputer `
+          -BackupRepository (Get-VBRBackupRepository -Name $Repo) -RetentionType RestorePoints -RetentionPolicy $Points `
+          -StorageOptions (New-VBRStorageOptions -CompressionLevel Optimal -StorageOptimizationType LocalTarget -EnableEncryption -EncryptionKey $key) `
+          -EnableApplicationProcessing -ApplicationProcessingOptions $app `
+          -EnableSchedule -ScheduleOptions (New-VBRServerScheduleOptions -Type Daily -DailyOptions $daily) | Out-Null
+      $Ansible.Changed = $true
+  become: true
+  loop: "{{ veeam_agent_jobs }}"
+  loop_control:
+    label: "{{ item.name }}"
