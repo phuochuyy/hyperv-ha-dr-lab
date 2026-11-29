@@ -1,0 +1,48 @@
+- name: Read sessions, disks and MPIO paths
+  ansible.windows.win_powershell:
+    depth: 4
+    script: |
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      # Map system disks to MPIO disks by serial: MPIO's is the NAA id 6001405 + LIO's serial
+      # without dashes. Not mpclaim's summary table: it drops disks while a path changes.
+      $mpio = @{}
+      foreach ($i in (Get-CimInstance -Namespace root\wmi -ClassName MPIO_DISK_INFO).DriveInfo) {
+          $detail = mpclaim -s -d ($i.Name -replace '\D') | Out-String
+          $mpio[$i.SerialNumber.Substring(7)] = @{
+              policy = if ($detail -match 'Round Robin with Subset') { 'RRWS' } else { ($detail -split "`n")[0].Trim() }
+              optimized = ([regex]::Matches($detail, '\d{16} Active/Optimized')).Count }
+      }
+      function Get-Mpio($disk) {
+          $sn = ($disk.SerialNumber -replace '-').ToUpper()
+          $key = $mpio.Keys | Where-Object { $sn.StartsWith($_) } | Select-Object -First 1
+          if ($key) { $mpio[$key] } else { @{ policy = $null; optimized = 0 } }
+      }
+      [pscustomobject]@{
+          sessions = @(Get-IscsiConnection | ForEach-Object { "$($_.InitiatorAddress)->$($_.TargetAddress)" } | Sort-Object)
+          # The persistent logins (what reconnects after a reboot), not the sessions' IsPersistent
+          # flag: that turned False on every session the initiator re-established after a pulled path.
+          persistent = [int](((iscsicli ListPersistentTargets | Out-String) -replace '(?s).*Total of (\d+).*', '$1'))
+          clustered = (Get-Service ClusSvc -ErrorAction SilentlyContinue).Status -eq 'Running'
+          disks = @(Get-Disk | Where-Object BusType -eq 'iSCSI' | Sort-Object Size | ForEach-Object {
+              @{ gb = [math]::Round($_.Size / 1GB); offline = $_.IsOffline; policy = (Get-Mpio $_).policy; optimized = (Get-Mpio $_).optimized } })
+      }
+  register: iscsi_initiator_state
+
+- name: Two sessions (one per fabric), one disk per LUN, both paths active/optimized (RRWS)
+  vars:
+    s: "{{ iscsi_initiator_state.output[0] }}"
+    expected_sessions: >-
+      {{ iscsi_fabrics | map(attribute='subnet') | map('regex_replace', '^(.*)$', '\1.' ~ hyperv_node_octet ~ '->\1.41') | sort }}
+  ansible.builtin.assert:
+    that:
+      - s.sessions == expected_sessions
+      - s.persistent == iscsi_fabrics | length
+      - s.disks | map(attribute='gb') | list == iscsi_luns | map(attribute='size_gb') | sort
+      - s.disks | rejectattr('optimized', 'equalto', iscsi_fabrics | length) | list | length == 0
+      - s.disks | rejectattr('policy', 'equalto', 'RRWS') | list | length == 0
+      # Until the cluster owns them, only the first node may have the shared NTFS disks online:
+      # two hosts mounting one NTFS volume corrupt it (the default SAN policy is OfflineShared).
+      - s.clustered or inventory_hostname == groups['hyperv_nodes'][0] or (s.disks | rejectattr('offline') | list | length == 0)
+    fail_msg: "{{ s | to_json }}"
+    quiet: true

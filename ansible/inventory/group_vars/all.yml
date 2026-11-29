@@ -7,3 +7,16 @@ admin_host: 10.10.10.1
 ad_domain: corp.huylab.internal
 ad_netbios: CORP
 ad_domain_dn: "{{ ad_domain.split('.') | map('regex_replace', '^', 'DC=') | join(',') }}"
+
+# --- Shared storage (ADR-0003): target hq-san01, initiators = the Hyper-V nodes --------------
+iscsi_target_iqn: iqn.2026-11.internal.huylab.corp:hq-san01.cluster
+iscsi_fabrics:
+  - { name: iscsi-a, subnet: 172.16.50, target_octet: 41, mac: "bc:24:11:03:11:02", node_nic: iSCSI-A }
+  - { name: iscsi-b, subnet: 172.16.51, target_octet: 41, mac: "bc:24:11:03:11:03", node_nic: iSCSI-B }
+# LUN order = LUN number. Windows sees them by size: CSV for the guests, Witness for quorum.
+iscsi_luns:
+  - { name: csv, size_gb: 50, label: CSV }
+  - { name: witness, size_gb: 1, label: Witness }
+# Windows' default initiator name is iqn.1991-05.com.microsoft:<fqdn, lower case>. CHAP user =
+# node name, one-way CHAP secret from secrets.json (scripts/lab-secrets.sh).
+iscsi_initiator_iqn_prefix: "iqn.1991-05.com.microsoft:"

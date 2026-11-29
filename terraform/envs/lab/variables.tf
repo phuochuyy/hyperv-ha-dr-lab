@@ -33,3 +33,15 @@ variable "ad_domain" {
   type        = string
   default     = "corp.huylab.internal"
 }
+
+variable "ubuntu_template_vm_id" {
+  description = "VMID of the companion repo's Ubuntu 24.04 template (tpl-ubuntu-2404)."
+  type        = number
+  default     = 9004
+}
+
+variable "lab_ssh_public_key" {
+  description = "Lab automation public key for cloud-init users; scripts/tf.sh reads ~/.config/lab/id_ed25519.pub."
+  type        = string
+  default     = ""
+}

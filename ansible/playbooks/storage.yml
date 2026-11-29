@@ -1,0 +1,12 @@
+# Shared storage (issue #4). Run: scripts/ansible.sh playbooks/storage.yml
+- name: The iSCSI target
+  hosts: iscsi_targets
+  become: true
+  roles:
+    - iscsi_target
+
+- name: The iSCSI initiators with MPIO
+  hosts: hyperv_nodes
+  gather_facts: false
+  roles:
+    - iscsi_initiator
