@@ -9,3 +9,5 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 - Repository bootstrap: pre-commit (gitleaks, terraform, yamllint, markdownlint, shellcheck, ansible-lint), CI lint workflow, issue and PR templates
 - ADR-0001 (record decisions), ADR-0002 (nested Hyper-V on Proxmox, building on the companion repo)
+- Architecture (`docs/architecture.md`): hosts, NICs per node, VLANs 20/50/51/60, storage, cluster, backup, RAM profiles; ADR-0003 (iSCSI on Linux LIO, two fabrics with MPIO), ADR-0004 (Veeam B&R CE with a hardened, immutable repository)
+- `scripts/lab-profile.sh`: switch the lab between RAM profiles (core, cluster, backup, ad-lab) through the Proxmox API
