@@ -1,0 +1,72 @@
+# Guest images for the cluster (issue #6), staged on hq-san01: the official Ubuntu cloud image
+# as a VHDX for Hyper-V, plus one NoCloud seed ISO per guest; served read-only over HTTP.
+- name: Image tools
+  ansible.builtin.apt:
+    name: [qemu-utils, cloud-image-utils]
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Image directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: [/srv/images, /srv/images/seed-src]
+
+- name: Ubuntu cloud image (checksum verified)
+  ansible.builtin.get_url:
+    url: "{{ guest_image.url }}"
+    dest: /srv/images/src.img
+    checksum: "{{ guest_image.checksum }}"
+    mode: "0644"
+  register: guest_images_src
+
+- name: VHDX for Hyper-V (grown to the guest disk size, dynamic)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    tmp=$(mktemp /srv/images/work.XXXXXX.img)
+    cp /srv/images/src.img "$tmp"
+    qemu-img resize "$tmp" {{ guest_image.size_gb }}G
+    qemu-img convert -f qcow2 -O vhdx -o subformat=dynamic "$tmp" /srv/images/{{ guest_image.vhdx }}.part
+    rm -f "$tmp"
+    mv /srv/images/{{ guest_image.vhdx }}.part /srv/images/{{ guest_image.vhdx }}
+  args:
+    executable: /bin/bash
+    creates: "{{ omit if guest_images_src is changed else '/srv/images/' ~ guest_image.vhdx }}"
+
+- name: Seed sources per guest
+  ansible.builtin.template:
+    src: "{{ item.0 }}.j2"
+    dest: "/srv/images/seed-src/{{ item.1.name }}-{{ item.0 }}"
+    mode: "0644"
+  vars:
+    guest: "{{ item.1 }}"
+  loop: "{{ ['user-data', 'network-config'] | product(cluster_guests) | list }}"
+  loop_control:
+    label: "{{ item.1.name }} {{ item.0 }}"
+  register: guest_images_seed_src
+
+- name: NoCloud seed ISO per guest
+  ansible.builtin.command: >-
+    cloud-localds -N /srv/images/seed-src/{{ item.name }}-network-config
+    /srv/images/seed-{{ item.name }}.iso /srv/images/seed-src/{{ item.name }}-user-data
+  args:
+    creates: "{{ omit if guest_images_seed_src is changed else '/srv/images/seed-' ~ item.name ~ '.iso' }}"
+  loop: "{{ cluster_guests }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Image server unit
+  ansible.builtin.template:
+    src: lab-images-http.service.j2
+    dest: /etc/systemd/system/lab-images-http.service
+    mode: "0644"
+  notify: Restart the image server
+
+- name: Image server running
+  ansible.builtin.systemd_service:
+    name: lab-images-http
+    state: started
+    enabled: true
+    daemon_reload: true

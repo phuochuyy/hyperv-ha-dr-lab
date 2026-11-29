@@ -1,0 +1,29 @@
+- name: Read the guests' state (and wait for them to answer on the network)
+  ansible.windows.win_powershell:
+    depth: 3
+    parameters:
+      GuestsJson: "{{ cluster_guests | to_json }}"
+    script: |
+      param([string]$GuestsJson)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $out = foreach ($g in @($GuestsJson | ConvertFrom-Json | ForEach-Object { $_ })) {
+          $deadline = (Get-Date).AddMinutes(4)
+          do { $ping = Test-Connection $g.ip -Count 1 -Quiet; if (-not $ping) { Start-Sleep 5 } } until ($ping -or (Get-Date) -gt $deadline)
+          $grp = Get-ClusterGroup -Name $g.name
+          @{ name = $g.name; state = "$($grp.State)"; owner = $grp.OwnerNode.Name; ping = $ping
+             owners = ((Get-ClusterOwnerNode -Group $g.name).OwnerNodes.Name -join ',') }
+      }
+      $out
+  register: clustered_guests_state
+
+- name: Every guest is online on its preferred node and answers
+  vars:
+    s: "{{ clustered_guests_state.output }}" # one item per guest
+  ansible.builtin.assert:
+    that:
+      - s | map(attribute='state') | unique == ['Online']
+      - s | map(attribute='ping') | unique == [true]
+      - s | map(attribute='owner') | list == cluster_guests | map(attribute='preferred') | list
+    fail_msg: "{{ s | to_json }}"
+    quiet: true

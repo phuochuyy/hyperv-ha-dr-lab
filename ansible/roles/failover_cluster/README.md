@@ -11,6 +11,7 @@ Builds the failover cluster **hq-hvc01** on the Hyper-V nodes (issue #5), applie
 | Disks | The available disks are added, then named by size: the 50 GB disk becomes **CSV** (a Cluster Shared Volume, mounted at `C:\ClusterStorage\CSV`) and the 1 GB disk becomes **Witness** (the disk witness) |
 | Networks | Named by subnet: Mgmt (cluster and client), LiveMigration (cluster only), and iSCSI-A and iSCSI-B (role none, so the cluster never uses the storage fabrics) |
 | Live migration | `MigrationExcludeNetworks` on the Virtual Machine resource type excludes every network except LiveMigration |
+| Resiliency | `ResiliencyDefaultPeriod` = 30 s (pitfall 5) |
 | Hyper-V paths | The default VM and VHD paths on every node point to the CSV |
 | Verify | Nodes Up, the IP online and in DNS, quorum with the disk witness, CSV online at its path, every network's name, role and state, the live-migration network, and the VM path. The role runs as `become`; see below |
 
@@ -31,3 +32,16 @@ A second run reports `changed=0`.
 4. **The quorum type reads `Majority`.** Since Windows Server 2012 R2 (dynamic quorum), a cluster
    with a disk witness reports `QuorumType = Majority`, not `NodeAndDiskMajority`. The witness is
    checked through `QuorumResource`.
+5. **A dead node's VMs waited 4 minutes.** After a hard power-off of hq-hv01, the cluster marked
+   it Down within 15 s, but its guest came back on hq-hv02 only after 248 s. The cause is VM
+   compute resiliency (Windows Server 2016 and later): the cluster cannot tell a crashed node from
+   an isolated one, so it leaves the VMs *unmonitored* for `ResiliencyDefaultPeriod`, 240 s by
+   default, rather than risk starting a VM that may still be running. The role sets 30 s
+   (`cluster_resiliency_period`), which still rides out a short blip on the dedicated cluster
+   networks. The guest was Online on the other node 45 s after the power-off.
+6. **A node's Mgmt adapter can carry the cluster address.** 172.16.20.30 lives on whichever node
+   owns the core cluster group. After the failover it was on hq-hv02, and `hyperv_node`'s check
+   "Mgmt has exactly the node address" failed. That check now allows the cluster address.
+7. **`-Cluster <name>` returns nothing over WinRM on a non-owner node, with no error.** Without
+   the parameter, the cmdlets talk to the local cluster service and work on either node. The
+   tests rely on this.

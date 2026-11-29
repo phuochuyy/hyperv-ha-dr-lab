@@ -1,0 +1,12 @@
+# Clustered workloads (issue #6). Run: scripts/ansible.sh playbooks/workloads.yml
+- name: Guest images on the storage host
+  hosts: iscsi_targets
+  become: true
+  roles:
+    - guest_images
+
+- name: Highly available guests on the cluster
+  hosts: hyperv_nodes
+  gather_facts: false
+  roles:
+    - clustered_guests

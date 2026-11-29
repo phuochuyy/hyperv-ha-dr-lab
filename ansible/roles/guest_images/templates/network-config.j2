@@ -1,0 +1,11 @@
+version: 2
+ethernets:
+  eth0:
+    match:
+      macaddress: "{{ guest.mac | lower }}"
+    set-name: eth0
+    addresses: ["{{ guest.ip }}/24"]
+    routes: [{ to: default, via: 172.16.20.1 }]
+    nameservers:
+      addresses: [172.16.20.11]
+      search: [{{ ad_domain }}]

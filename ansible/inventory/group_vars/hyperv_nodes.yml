@@ -33,3 +33,8 @@ cluster_networks:
   - { subnet: 172.16.51.0, name: iSCSI-B, role: 0 }
 cluster_csv_mount: C:\ClusterStorage\CSV
 cluster_validation_report: C:\Windows\Cluster\Reports\hq-hvc01-validation
+# VM compute resiliency (since 2016): a node that stops answering is first "isolated" and its VMs
+# stay unmonitored for this long before they fail over - the default 240 s made the RTO of a hard
+# node failure 4+ minutes (tests/cluster_failover). 30 s still rides out a short network blip on
+# the dedicated cluster networks; role failover_cluster README.
+cluster_resiliency_period: 30
