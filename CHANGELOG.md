@@ -12,3 +12,5 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 - Architecture (`docs/architecture.md`): hosts, NICs per node, VLANs 20/50/51/60, storage, cluster, backup, RAM profiles; ADR-0003 (iSCSI on Linux LIO, two fabrics with MPIO), ADR-0004 (Veeam B&R CE with a hardened, immutable repository)
 - `scripts/lab-profile.sh`: switch the lab between RAM profiles (core, cluster, backup, ad-lab) through the Proxmox API
 - Hyper-V nodes hq-hv01/hq-hv02 (Terraform with the companion module pinned at `modules/pve-vm/v1.1.1`, cpu host, five NICs with fixed MACs) and role `hyperv_node` (adapters named by MAC, storage and live-migration addresses, Hyper-V + Failover Clustering + MPIO, domain join, external VM switch, state verification)
+- Shared storage: hq-san01 (Ubuntu, LIO via rtslib, applied as code), LVM-backed LUNs, two fabrics; role `iscsi_initiator` on the nodes (MPIO, persistent CHAP sessions per fabric, failover timers); `scripts/storage-path-test.sh` unplugs each fabric during verified I/O (`docs/storage/path-failover-report.md`)
+- `scripts/lab-secrets.sh`: generates this repo's secrets (iSCSI CHAP) into the shared secrets file

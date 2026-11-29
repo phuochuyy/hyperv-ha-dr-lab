@@ -80,8 +80,11 @@ Ansible. Windows' own enumeration order is not stable across clones.
 - **hq-san01** exports two LUNs with LIO (`targetcli`), through one portal per fabric:
   - **CSV**: 50 GB, holds the nested guests;
   - **Witness**: 1 GB, the cluster's disk witness.
-- Every node logs in to both portals. Windows **MPIO** with the `Round Robin` policy combines the
-  two sessions into one disk per LUN.
+- Every node logs in to both portals. Windows **MPIO** combines the two sessions into one disk per
+  LUN. The policy is Round Robin, shown as `RRWS`: LIO is an ALUA target and both paths are
+  Active/Optimized. The initiator and MPIO timers are tuned for failover (`iscsi_initiator` README).
+- Measured: unplugging a fabric during I/O stalls it for about 24 s, with no error
+  ([report](storage/path-failover-report.md)).
 - **SCSI-3 persistent reservations** are required by Failover Clustering. LIO supports them,
   and `Test-Cluster` proves it.
 

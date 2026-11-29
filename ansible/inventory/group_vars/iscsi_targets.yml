@@ -1,0 +1,6 @@
+# Linux iSCSI target (ADR-0003): SSH as the cloud-init user with the lab key, sudo for root.
+ansible_user: ansible
+ansible_ssh_private_key_file: "{{ lab_ssh_key }}"
+
+iscsi_data_disk: /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1 # Terraform's scsi1
+iscsi_vg: vg_iscsi

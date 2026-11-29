@@ -1,0 +1,86 @@
+# Linux LIO iSCSI target for the cluster (ADR-0003): fabric NICs, LVM volumes, target as code.
+- name: Storage fabric NICs (matched by MAC, no gateway)
+  ansible.builtin.template:
+    src: 60-iscsi.yaml.j2
+    dest: /etc/netplan/60-iscsi.yaml
+    mode: "0600"
+  notify: Apply netplan
+
+- name: Apply network changes before the target binds its portals
+  ansible.builtin.meta: flush_handlers
+
+- name: LIO target tools
+  ansible.builtin.apt:
+    name: [targetcli-fb, python3-rtslib-fb, lvm2]
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Restore the target configuration at boot
+  ansible.builtin.systemd_service:
+    name: rtslib-fb-targetctl
+    enabled: true
+
+- name: Volume group on the data disk
+  ansible.builtin.shell: |
+    set -e
+    if vgs {{ iscsi_vg }} >/dev/null 2>&1; then echo exists; exit 0; fi
+    pvcreate -y {{ iscsi_data_disk }}
+    vgcreate {{ iscsi_vg }} {{ iscsi_data_disk }}
+  args:
+    executable: /bin/bash
+  register: iscsi_target_vg
+  changed_when: "'exists' not in iscsi_target_vg.stdout"
+
+- name: One logical volume per LUN
+  ansible.builtin.shell: |
+    set -e
+    if lvs {{ iscsi_vg }}/{{ item.name }} >/dev/null 2>&1; then echo exists; exit 0; fi
+    lvcreate -y -L {{ item.size_gb }}G -n {{ item.name }} {{ iscsi_vg }}
+  args:
+    executable: /bin/bash
+  loop: "{{ iscsi_luns }}"
+  loop_control:
+    label: "{{ item.name }} {{ item.size_gb }} GB"
+  register: iscsi_target_lv
+  changed_when: "'exists' not in iscsi_target_lv.stdout"
+
+- name: Apply tool
+  ansible.builtin.copy:
+    src: iscsi-apply.py
+    dest: /usr/local/sbin/iscsi-apply.py
+    mode: "0755"
+
+- name: Desired target configuration (holds the CHAP secret)
+  ansible.builtin.template:
+    src: target.json.j2
+    dest: /etc/iscsi-lab.json
+    mode: "0600"
+  no_log: true
+
+- name: Target, portals, LUNs and ACLs
+  ansible.builtin.command: /usr/local/sbin/iscsi-apply.py /etc/iscsi-lab.json
+  register: iscsi_target_apply
+  changed_when: (iscsi_target_apply.stdout | from_json).changed
+
+- name: Read the target back
+  ansible.builtin.command: targetcli ls /iscsi/{{ iscsi_target_iqn }}/tpg1
+  register: iscsi_target_ls
+  changed_when: false
+
+- name: Is the TPG enabled? (configfs)
+  ansible.builtin.slurp:
+    src: /sys/kernel/config/target/iscsi/{{ iscsi_target_iqn }}/tpgt_1/enable
+  register: iscsi_target_enabled
+
+- name: The target is as designed
+  ansible.builtin.assert:
+    that:
+      - iscsi_target_enabled.content | b64decode | trim == '1'
+      - iscsi_target_ls.stdout is search('no-gen-acls, auth per-acl')
+      - iscsi_fabrics | map(attribute='subnet') | map('regex_replace', '$', '.41:3260') | reject('in', iscsi_target_ls.stdout) | list | length == 0
+      - iscsi_luns | map(attribute='name') | reject('in', iscsi_target_ls.stdout) | list | length == 0
+      - groups['hyperv_nodes'] | map('regex_replace', '^', iscsi_initiator_iqn_prefix) | reject('in', iscsi_target_ls.stdout) | list | length == 0
+      - iscsi_target_ls.stdout is not search('0.0.0.0:3260')
+    fail_msg: "{{ iscsi_target_ls.stdout }}"
+    quiet: true

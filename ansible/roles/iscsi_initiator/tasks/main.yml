@@ -1,0 +1,110 @@
+# The node as an iSCSI initiator (ADR-0003): MPIO over two fabrics, one session per fabric with
+# one-way CHAP, the shared disks prepared once from the first node. Pitfalls: README.md.
+- name: Run the iSCSI initiator service
+  ansible.windows.win_service:
+    name: MSiSCSI
+    start_mode: auto
+    state: started
+
+- name: MPIO claims iSCSI disks, round robin across the paths (shown as RRWS for ALUA targets)
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      if (-not (Get-MSDSMAutomaticClaimSettings)['iSCSI']) {
+          Enable-MSDSMAutomaticClaim -BusType iSCSI; $Ansible.Changed = $true
+          $Ansible.Result = @{ reboot = $true }
+      }
+      if ((Get-MSDSMGlobalDefaultLoadBalancePolicy) -ne 'RR') {
+          Set-MSDSMGlobalDefaultLoadBalancePolicy -Policy RR; $Ansible.Changed = $true
+      }
+  register: iscsi_initiator_mpio
+
+- name: Initiator timers for MPIO (NOP-Out keepalive, short link-down wait) and MPIO path verification
+  ansible.windows.win_powershell:
+    parameters:
+      ParamsJson: "{{ iscsi_initiator_params | to_json }}"
+    script: |
+      param([string]$ParamsJson)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $class = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e97b-e325-11ce-bfc1-08002be10318}'
+      $key = Get-ChildItem $class -ErrorAction SilentlyContinue |
+          Where-Object { (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).DriverDesc -eq 'Microsoft iSCSI Initiator' }
+      if (@($key).Count -ne 1) { throw "expected one Microsoft iSCSI Initiator adapter key, found $(@($key).Count)" }
+      $want = $ParamsJson | ConvertFrom-Json
+      foreach ($p in $want.PSObject.Properties) {
+          $cur = (Get-ItemProperty "$($key.PSPath)\Parameters").($p.Name)
+          if ($cur -ne $p.Value) {
+              Set-ItemProperty "$($key.PSPath)\Parameters" -Name $p.Name -Value ([int]$p.Value) -Type DWord
+              $Ansible.Changed = $true; $Ansible.Result = @{ reboot = $true }
+          }
+      }
+      if ((Get-MPIOSetting).PathVerificationState -ne 'Enabled') {
+          Set-MPIOSetting -NewPathVerificationState Enabled | Out-Null; $Ansible.Changed = $true; $Ansible.Result = @{ reboot = $true }
+      }
+  register: iscsi_initiator_timers
+
+- name: Reboot so that MPIO claims the iSCSI bus and the initiator reads its timers
+  ansible.windows.win_reboot:
+    reboot_timeout: 900
+  when: >-
+    (iscsi_initiator_mpio.result.reboot | default(false)) | bool
+    or (iscsi_initiator_timers.result.reboot | default(false)) | bool
+
+- name: One portal and one persistent session per fabric (bound to the node's fabric address)
+  ansible.windows.win_powershell:
+    parameters:
+      Iqn: "{{ iscsi_target_iqn }}"
+      Target: "{{ item.subnet }}.{{ item.target_octet }}"
+      Initiator: "{{ item.subnet }}.{{ hyperv_node_octet }}"
+      User: "{{ inventory_hostname }}"
+      Expected: "{{ iscsi_initiator_iqn_prefix }}{{ inventory_hostname }}.{{ ad_domain }}"
+    sensitive_parameters:
+      - name: Secret
+        value: "{{ lab_secrets.iscsi_chap_secret }}"
+    script: |
+      param([string]$Iqn, [string]$Target, [string]$Initiator, [string]$User, [string]$Expected, [securestring]$Secret)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $me = (Get-InitiatorPort | Where-Object ConnectionType -eq 'iSCSI').NodeAddress
+      if ($me -ne $Expected) { throw "initiator name is $me, the target ACL expects $Expected" }
+      if (-not (Get-IscsiTargetPortal | Where-Object { $_.TargetPortalAddress -eq $Target -and $_.InitiatorPortalAddress -eq $Initiator })) {
+          New-IscsiTargetPortal -TargetPortalAddress $Target -InitiatorPortalAddress $Initiator | Out-Null
+          $Ansible.Changed = $true
+      }
+      $connected = Get-IscsiConnection -ErrorAction SilentlyContinue | Where-Object { $_.InitiatorAddress -eq $Initiator -and $_.TargetAddress -eq $Target }
+      if (-not $connected) {
+          $plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($Secret))
+          Connect-IscsiTarget -NodeAddress $Iqn -TargetPortalAddress $Target -InitiatorPortalAddress $Initiator `
+              -IsPersistent $true -IsMultipathEnabled $true -AuthenticationType ONEWAYCHAP -ChapUsername $User -ChapSecret $plain | Out-Null
+          $Ansible.Changed = $true
+      }
+  loop: "{{ iscsi_fabrics }}"
+  loop_control:
+    label: "{{ item.name }}: {{ item.subnet }}.{{ hyperv_node_octet }} -> {{ item.subnet }}.{{ item.target_octet }}"
+
+- name: Prepare the shared disks once (first node; GPT, NTFS, labelled by size)
+  ansible.windows.win_powershell:
+    parameters:
+      LunsJson: "{{ iscsi_luns | to_json }}"
+    script: |
+      param([string]$LunsJson)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      foreach ($lun in @($LunsJson | ConvertFrom-Json | ForEach-Object { $_ })) {
+          $size = [int64]$lun.size_gb * 1GB
+          $disk = @(Get-Disk | Where-Object { $_.BusType -eq 'iSCSI' -and [math]::Abs($_.Size - $size) -lt 1GB })
+          if ($disk.Count -ne 1) { throw "expected one iSCSI disk of $($lun.size_gb) GB, found $($disk.Count) - is MPIO claiming the paths?" }
+          $d = $disk[0]
+          if ($d.PartitionStyle -ne 'RAW') { continue }
+          if ($d.IsOffline) { Set-Disk -Number $d.Number -IsOffline $false }
+          if ($d.IsReadOnly) { Set-Disk -Number $d.Number -IsReadOnly $false }
+          Initialize-Disk -Number $d.Number -PartitionStyle GPT
+          New-Partition -DiskNumber $d.Number -UseMaximumSize | Format-Volume -FileSystem NTFS -NewFileSystemLabel $lun.label -Confirm:$false | Out-Null
+          $Ansible.Changed = $true
+      }
+  when: inventory_hostname == groups['hyperv_nodes'][0]
+
+- name: Verify the node's storage
+  ansible.builtin.import_tasks: verify.yml

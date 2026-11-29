@@ -1,0 +1,14 @@
+# {{ ansible_managed }} (role iscsi_target): one NIC per storage fabric, matched by MAC.
+network:
+  version: 2
+  ethernets:
+{% for f in iscsi_fabrics %}
+    {{ f.name }}:
+      match:
+        macaddress: "{{ f.mac }}"
+      set-name: {{ f.name }}
+      addresses: ["{{ f.subnet }}.{{ f.target_octet }}/24"]
+      dhcp4: false
+      dhcp6: false
+      link-local: []
+{% endfor %}
