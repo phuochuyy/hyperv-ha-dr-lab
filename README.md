@@ -5,3 +5,8 @@ immutable repository, and measured disaster-recovery drills - built as code on P
 domain of the companion repo [enterprise-ad-network-lab](https://github.com/phuochuyy/enterprise-ad-network-lab).
 
 > Status: 🚧 in progress - see the milestones.
+
+## Design
+
+- [Architecture: hosts, networks, storage, cluster, backup, RAM budget](docs/architecture.md)
+- [Architecture Decision Records](docs/adr/)
