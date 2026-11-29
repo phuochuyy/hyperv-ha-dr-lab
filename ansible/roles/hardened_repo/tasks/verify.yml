@@ -1,0 +1,59 @@
+# Read the host back and assert the hardened state. Window-dependent checks follow
+# hardened_repo_window: closed = no sudo, locked password, SSH from the admin host only.
+# Measured, not read from timesyncd's status text: an SNTP query to the NTP source from this host.
+- name: Clock offset to the NTP source (SNTP)
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import socket, struct, sys, time
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(3)
+        t0 = time.time(); s.sendto(b"\x1b" + 47 * b"\0", (sys.argv[1], 123)); d = s.recv(48); t1 = time.time()
+        sec, frac = struct.unpack("!II", d[40:48])
+        print(f"{sec - 2208988800 + frac / 2**32 - (t0 + t1) / 2:.3f}")
+      - "{{ hardened_repo_ntp }}"
+  register: hardened_repo_offset
+  changed_when: false
+  retries: 6
+  delay: 10
+  until: hardened_repo_offset.rc == 0 and (hardened_repo_offset.stdout | float | abs) < 1
+
+- name: Read back the file system, firewall, SSH and account state
+  ansible.builtin.shell: |
+    set -eo pipefail
+    echo "== timesync"; timedatectl show-timesync -p ServerAddress
+    echo "== xfs"; xfs_info {{ hardened_repo_mount }}
+    echo "== mount"; findmnt -n -o FSTYPE,OPTIONS {{ hardened_repo_mount }}
+    echo "== folder"; stat -c '%U %a' {{ hardened_repo_path }}
+    echo "== nft"; nft list chain inet filter input
+    echo "== sshd-admin"; sshd -T -C user={{ ansible_user }},host=admin,addr={{ admin_host }} | grep -E '^(permitrootlogin|passwordauthentication|allowusers) '
+    echo "== sshd-veeam"
+    sshd -T -C user={{ hardened_repo_user }},host=bkp,addr={{ hardened_repo_veeam_server }} | grep -E '^(passwordauthentication|allowusers) '
+    echo "== sudo"; sudo -l -U {{ hardened_repo_user }} || true
+    echo "== passwd"; passwd --status {{ hardened_repo_user }}
+  args:
+    executable: /bin/bash
+  register: hardened_repo_state
+  changed_when: false
+
+- name: The repository host is hardened as designed
+  vars:
+    s: "{{ hardened_repo_state.stdout }}"
+  ansible.builtin.assert:
+    that:
+      - hardened_repo_offset.stdout | float | abs < 1
+      - s is search('ServerAddress=' ~ hardened_repo_ntp | regex_escape)
+      - s is search('reflink=1')
+      - s is search('== mount\nxfs\s+\S*nodev') and s is search('nosuid') and s is search('noexec')
+      - s is search('== folder\n' ~ hardened_repo_user ~ ' 700')
+      - s is search('policy drop')
+      - s is search('permitrootlogin no')
+      - s is search('== sshd-admin\n(.*\n)*passwordauthentication no')
+      - (s is search('== sshd-veeam\n(.*\n)*passwordauthentication yes')) == hardened_repo_window
+      - (s is search('allowusers ' ~ hardened_repo_user ~ '@')) == hardened_repo_window
+      - (s is search('is not allowed to run sudo')) != hardened_repo_window
+      - (s is search('== passwd\n' ~ hardened_repo_user ~ ' L ')) != hardened_repo_window
+      - (s is search('tcp dport 22')) and (s is search(hardened_repo_veeam_server | regex_escape ~ ' tcp dport 22')) == hardened_repo_window
+    fail_msg: "{{ s }}"
+    quiet: true

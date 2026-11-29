@@ -1,0 +1,64 @@
+# Read the backup infrastructure back from Veeam (and from the Hyper-V nodes) and assert it is as
+# designed.
+- name: Read the backup infrastructure from Veeam
+  ansible.windows.win_powershell:
+    executable: "{{ veeam_pwsh }}"
+    parameters:
+      Cluster: "{{ veeam_hv_cluster }}"
+      Repo: "{{ veeam_repo_name }}"
+      RepoHost: "{{ veeam_repo_host }}"
+    script: |
+      param([string]$Cluster, [string]$Repo, [string]$RepoHost)
+      $ErrorActionPreference = 'Stop'
+      Import-Module Veeam.Backup.PowerShell -WarningAction SilentlyContinue
+      Connect-VBRServer -Server localhost -ForceAcceptTlsCertificate
+      $Ansible.Changed = $false
+      $r = Get-VBRBackupRepository -Name $Repo
+      $imm = $r.GetImmutabilitySettings()
+      $linux = Get-VBRServer -Type Linux -Name $RepoHost
+      $Ansible.Result = @{
+          license        = "$((Get-VBRInstalledLicense).Edition)"
+          cluster        = [bool](Get-VBRServer -Type HvCluster -Name $Cluster)
+          hv_hosts       = @(Get-VBRServer -Type HvServer | ForEach-Object Name | Sort-Object)
+          repo_hardened  = [bool]$r.IsLinuxHardened
+          repo_host      = "$($r.GetHost().Name)"
+          repo_path      = "$($r.FriendlyPath)"
+          repo_tasks     = [int]$r.Options.MaxTaskCount
+          block_align    = [bool]$r.Options.OptimizeBlockAlign
+          immutable      = [bool]$imm.IsEnabled
+          immutable_days = [int]$imm.IntervalDays
+          # Single-use credentials: Veeam keeps no credentials for the repository host.
+          repo_creds     = "$($linux.Info.CredsId)"
+      }
+  become: true
+  register: veeam_server_infra
+
+- name: Read Veeam's components on the Hyper-V nodes
+  ansible.windows.win_powershell:
+    script: |
+      $Ansible.Changed = $false
+      $Ansible.Result = @(Get-Service Veeam* | Where-Object Status -eq Running | ForEach-Object Name | Sort-Object)
+  delegate_to: "{{ item }}"
+  loop: "{{ groups['hyperv_nodes'] }}"
+  register: veeam_server_node_services
+
+- name: The backup infrastructure is as designed
+  vars:
+    i: "{{ veeam_server_infra.result }}"
+  ansible.builtin.assert:
+    that:
+      - i.license == 'Community'
+      - i.cluster
+      - i.hv_hosts == groups['hyperv_nodes'] | sort
+      - i.repo_hardened
+      - i.repo_host == veeam_repo_host
+      - i.repo_path == hostvars[groups['hardened_repos'][0]].hardened_repo_path
+      - i.repo_tasks == veeam_repo_max_tasks
+      - i.block_align
+      - i.immutable
+      - i.immutable_days == veeam_repo_immutability_days
+      - i.repo_creds == '00000000-0000-0000-0000-000000000000'
+      - veeam_server_node_services.results | map(attribute='result') | reject('contains', 'VeeamTransportSvc') | list | length == 0
+      - veeam_server_node_services.results | map(attribute='result') | reject('contains', 'VeeamHvIntegrationSvc') | list | length == 0
+    fail_msg: "{{ i | to_json }} / nodes: {{ veeam_server_node_services.results | map(attribute='result') | list | to_json }}"
+    quiet: true

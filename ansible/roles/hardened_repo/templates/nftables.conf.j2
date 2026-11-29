@@ -1,0 +1,36 @@
+#!/usr/sbin/nft -f
+# {{ ansible_managed }}
+# Veeam hardened repository: deny by default. Veeam's documented ports only, from the hosts that
+# use them; SSH from the admin host only{{ ' - DEPLOYMENT WINDOW OPEN: SSH from the Veeam server too' if hardened_repo_window else '' }}.
+flush ruleset
+
+table inet filter {
+  set data_clients {
+    type ipv4_addr
+    elements = { {{ hardened_repo_data_clients | join(', ') }} }
+  }
+
+  chain input {
+    type filter hook input priority filter; policy drop;
+    ct state established,related accept
+    ct state invalid drop
+    iif lo accept
+    ip protocol icmp accept
+    ip saddr {{ admin_host }} tcp dport 22 accept comment "Ansible from the admin host"
+{% if hardened_repo_window %}
+    ip saddr {{ hardened_repo_veeam_server }} tcp dport 22 accept comment "deployment window: Data Mover install"
+{% endif %}
+    ip saddr {{ hardened_repo_veeam_server }} tcp dport 6160 accept comment "Veeam Installer service (deploys and upgrades components)"
+    ip saddr {{ hardened_repo_veeam_server }} tcp dport 6162 accept comment "Veeam Data Mover control"
+    ip saddr @data_clients tcp dport 2500-3300 accept comment "Veeam data transfer"
+    counter log prefix "nft-drop: " level info limit rate 10/minute drop
+  }
+
+  chain forward {
+    type filter hook forward priority filter; policy drop;
+  }
+
+  chain output {
+    type filter hook output priority filter; policy accept;
+  }
+}

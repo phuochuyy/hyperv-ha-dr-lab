@@ -1,0 +1,91 @@
+# Backup infrastructure as code, with Veeam's PowerShell module (PowerShell 7; run with become, as
+# the local Administrator = Veeam's Backup Administrator). Each step looks first and changes only
+# what is missing.
+
+- name: Credentials for the Hyper-V cluster (the least-privilege service account)
+  ansible.windows.win_powershell:
+    executable: "{{ veeam_pwsh }}"
+    parameters:
+      User: "{{ ad_netbios }}\\{{ veeam_hv_account }}"
+      Password: "{{ lab_secrets.veeam_hv_password }}"
+    script: |
+      param([string]$User, [string]$Password)
+      $ErrorActionPreference = 'Stop'
+      Import-Module Veeam.Backup.PowerShell -WarningAction SilentlyContinue
+      Connect-VBRServer -Server localhost -ForceAcceptTlsCertificate
+      $Ansible.Changed = $false
+      if (-not (Get-VBRCredentials | Where-Object UserName -eq $User)) {
+          Add-VBRCredentials -User $User -Password $Password -Description 'Hyper-V cluster hq-hvc01 (Ansible)' | Out-Null
+          $Ansible.Changed = $true
+      }
+  become: true
+  no_log: true
+
+- name: Hyper-V cluster as a managed server (deploys Veeam's components on both nodes)
+  ansible.windows.win_powershell:
+    executable: "{{ veeam_pwsh }}"
+    parameters:
+      Cluster: "{{ veeam_hv_cluster }}"
+      User: "{{ ad_netbios }}\\{{ veeam_hv_account }}"
+    script: |
+      param([string]$Cluster, [string]$User)
+      $ErrorActionPreference = 'Stop'
+      Import-Module Veeam.Backup.PowerShell -WarningAction SilentlyContinue
+      Connect-VBRServer -Server localhost -ForceAcceptTlsCertificate
+      $Ansible.Changed = $false
+      if (-not (Get-VBRServer -Type HvCluster -Name $Cluster)) {
+          $cred = Get-VBRCredentials | Where-Object UserName -eq $User | Select-Object -First 1
+          Add-VBRHvCluster -Name $Cluster -Credentials $cred -Description 'Managed by Ansible' | Out-Null
+          $Ansible.Changed = $true
+      }
+  become: true
+
+# Single-use credentials: Veeam logs on once (the repository's deployment window is open), elevates
+# with sudo to install its Data Mover, and stores nothing.
+- name: Hardened repository host, with single-use credentials
+  ansible.windows.win_powershell:
+    executable: "{{ veeam_pwsh }}"
+    parameters:
+      Name: "{{ veeam_repo_host }}"
+      User: "{{ hostvars[groups['hardened_repos'][0]].hardened_repo_user }}"
+      Password: "{{ lab_secrets.veeam_repo_password }}"
+    script: |
+      param([string]$Name, [string]$User, [string]$Password)
+      $ErrorActionPreference = 'Stop'
+      Import-Module Veeam.Backup.PowerShell -WarningAction SilentlyContinue
+      Connect-VBRServer -Server localhost -ForceAcceptTlsCertificate
+      $Ansible.Changed = $false
+      if (-not (Get-VBRServer -Type Linux -Name $Name)) {
+          Add-VBRLinux -Name $Name -Description 'Hardened repository (Ansible)' -SSHUser $User -SSHPassword $Password `
+              -SSHElevateToRoot -SSHTempCredentials | Out-Null
+          $Ansible.Changed = $true
+      }
+  become: true
+  no_log: true
+
+- name: Hardened repository (immutable, XFS fast clone)
+  ansible.windows.win_powershell:
+    executable: "{{ veeam_pwsh }}"
+    parameters:
+      Name: "{{ veeam_repo_name }}"
+      Server: "{{ veeam_repo_host }}"
+      Folder: "{{ hostvars[groups['hardened_repos'][0]].hardened_repo_path }}"
+      Days: "{{ veeam_repo_immutability_days }}"
+      Tasks: "{{ veeam_repo_max_tasks }}"
+    script: |
+      param([string]$Name, [string]$Server, [string]$Folder, [int]$Days, [int]$Tasks)
+      $ErrorActionPreference = 'Stop'
+      Import-Module Veeam.Backup.PowerShell -WarningAction SilentlyContinue
+      Connect-VBRServer -Server localhost -ForceAcceptTlsCertificate
+      $Ansible.Changed = $false
+      if (-not (Get-VBRBackupRepository -Name $Name)) {
+          $srv = Get-VBRServer -Type Linux -Name $Server
+          Add-VBRBackupRepository -Name $Name -Description 'Managed by Ansible' -Server $srv -Folder $Folder -Type Hardened `
+              -EnableXFSFastClone -EnableBackupImmutability -ImmutabilityPeriod $Days `
+              -LimitConcurrentJobs -MaxConcurrentJobs $Tasks | Out-Null
+          $Ansible.Changed = $true
+      }
+  become: true
+
+- name: Verify the backup infrastructure
+  ansible.builtin.import_tasks: verify.yml

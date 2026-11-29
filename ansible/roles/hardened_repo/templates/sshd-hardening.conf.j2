@@ -1,0 +1,16 @@
+# {{ ansible_managed }}
+# Loaded before the image's 60-cloudimg-settings.conf: sshd keeps the first value it reads.
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+X11Forwarding no
+AllowTcpForwarding no
+MaxAuthTries 3
+{% if hardened_repo_window %}
+# DEPLOYMENT WINDOW: the single-use account, with its password, from the Veeam server only.
+AllowUsers {{ ansible_user }}@{{ admin_host }} {{ hardened_repo_user }}@{{ hardened_repo_veeam_server }}
+Match User {{ hardened_repo_user }} Address {{ hardened_repo_veeam_server }}
+    PasswordAuthentication yes
+{% else %}
+AllowUsers {{ ansible_user }}@{{ admin_host }}
+{% endif %}

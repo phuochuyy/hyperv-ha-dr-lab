@@ -44,8 +44,8 @@ flowchart TB
 | hq-hv01 | 301 | tpl-ws2022-core (9001) | 2, `cpu: host` | 4 GB | 40 GB | Hyper-V node, cluster member |
 | hq-hv02 | 302 | tpl-ws2022-core (9001) | 2, `cpu: host` | 4 GB | 40 GB | Hyper-V node, cluster member |
 | hq-san01 | 311 | tpl-ubuntu-2404 (9004) | 1 | 1 GB | 16 GB + 60 GB data | iSCSI target: CSV LUN and witness LUN |
-| hq-bkp01 | 321 | tpl-ws2022-desktop (9002) | 2 | 4 GB | 60 GB | Veeam Backup & Replication CE: server, console, proxy |
-| hq-bkr01 | 322 | tpl-ubuntu-2404 (9004) | 1 | 1 GB | 16 GB + 80 GB data (XFS) | Veeam hardened repository (immutable) |
+| hq-bkp01 | 321 | tpl-ws2022-desktop (9002) | 4 | 6 GB | 80 GB | Veeam Backup & Replication CE: server, console, proxy (workgroup) |
+| hq-bkr01 | 322 | tpl-ubuntu-2404 (9004) | 2 | 1.5 GB | 16 GB + 120 GB data (XFS) | Veeam hardened repository (immutable) |
 
 Names follow the companion repo's `<site>-<role><nn>` rule, enforced by the `pve-vm` module.
 VMIDs are in the `3xx` range reserved for this repo.
@@ -118,7 +118,8 @@ Ansible. Windows' own enumeration order is not stable across clones.
 
 ## RAM budget
 
-Host: 23 GB, of which about 19 GB is usable by guests (Proxmox and the desktop take the rest).
+Host: 23 GB, of which about 19 GB is usable by guests while the desktop runs a browser, and about
+21.5 GB without it (Proxmox itself takes about 1.5 GB; KSM merges identical Windows pages).
 Profiles are switched with `scripts/lab-profile.sh <profile>`. It starts the profile's VMs in
 order and shuts down the lab VMs that are not in it.
 
@@ -126,7 +127,7 @@ order and shuts down the lab VMs that are not in it.
 | --- | --- | --- |
 | `core` | hq-fw01, hq-dc01 (companion repo) | 3.5 GB |
 | `cluster` | core + hq-san01, hq-hv01, hq-hv02 | 12.5 GB |
-| `backup` | cluster + hq-fs01, hq-bkp01, hq-bkr01 | 19.5 GB |
+| `backup` | cluster + hq-fs01, hq-bkp01, hq-bkr01 | 22 GB: close the desktop browser first |
 | `ad-lab` | the companion repo's whole lab (to run its tests) | 16.5 GB |
 
 The companion repo's Branch site and clients (br-fw01, br-dc01, br-cl01) and hq-lnx01 are

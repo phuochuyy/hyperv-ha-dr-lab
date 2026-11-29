@@ -1,0 +1,141 @@
+# Veeam hardened repository (ADR-0004): an XFS (reflink) volume that only Veeam's Data Mover
+# writes to, a firewall that admits Veeam's ports from the backup hosts only, SSH from the admin
+# host only, and a single-use account for the one-time Data Mover deployment.
+#
+# hardened_repo_open_window: true opens the deployment window, but only while the Data Mover is
+# not installed yet: the account gets a password, sudo, and SSH from the Veeam server. Run the
+# role again with it false (playbooks/backup.yml does) to close the window.
+- name: Is Veeam's Data Mover deployed?
+  ansible.builtin.service_facts:
+
+- name: Deployment window state
+  ansible.builtin.set_fact:
+    hardened_repo_deployed: "{{ 'veeamtransport.service' in ansible_facts.services }}"
+    hardened_repo_window: "{{ (hardened_repo_open_window | default(false) | bool) and 'veeamtransport.service' not in ansible_facts.services }}"
+
+- name: Clock from the firewall NTP (immutability expires against this clock)
+  ansible.builtin.include_tasks: timesync.yml
+
+- name: Filesystem and firewall tools
+  ansible.builtin.apt:
+    name: [xfsprogs, nftables]
+    install_recommends: false
+
+- name: No ufw (the firewall is the nftables ruleset below; two managers would fight)
+  ansible.builtin.apt:
+    name: ufw
+    state: absent
+    purge: true
+
+- name: Firewall ruleset
+  ansible.builtin.template:
+    src: nftables.conf.j2
+    dest: /etc/nftables.conf
+    mode: "0600"
+    validate: nft -c -f %s
+  notify: Reload nftables
+
+- name: Firewall enabled at boot
+  ansible.builtin.systemd_service:
+    name: nftables
+    enabled: true
+    state: started
+
+- name: SSH hardening (keys only, no root, admin host only outside the window)
+  ansible.builtin.template:
+    src: sshd-hardening.conf.j2
+    dest: /etc/ssh/sshd_config.d/10-hardening.conf
+    mode: "0600"
+    validate: sshd -t -f %s
+  notify: Reload sshd
+
+- name: Single-use account
+  ansible.builtin.user:
+    name: "{{ hardened_repo_user }}"
+    comment: Veeam hardened repository - single-use deployment account
+    shell: /bin/bash
+    create_home: true
+
+- name: Password for the deployment window only
+  ansible.builtin.command: chpasswd
+  args:
+    stdin: "{{ hardened_repo_user }}:{{ lab_secrets.veeam_repo_password }}"
+  when: hardened_repo_window
+  changed_when: true
+  no_log: true
+
+- name: Password locked outside the window
+  ansible.builtin.shell: |
+    set -eo pipefail
+    [ "$(passwd --status {{ hardened_repo_user }} | cut -d' ' -f2)" = L ] && { echo ok; exit 0; }
+    passwd --lock {{ hardened_repo_user }} >/dev/null; echo locked
+  args:
+    executable: /bin/bash
+  register: hardened_repo_lock
+  when: not hardened_repo_window
+  changed_when: hardened_repo_lock.stdout == 'locked'
+
+- name: Sudo for the account during the window only (Veeam elevates once to install as root)
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/90-veeam-deploy
+    content: "{{ hardened_repo_user }} ALL=(ALL:ALL) ALL\n"
+    mode: "0440"
+    validate: visudo -cf %s
+  when: hardened_repo_window
+
+- name: No sudo for the account outside the window
+  ansible.builtin.file:
+    path: /etc/sudoers.d/90-veeam-deploy
+    state: absent
+  when: not hardened_repo_window
+
+- name: Apply firewall and SSH changes
+  ansible.builtin.meta: flush_handlers
+
+- name: XFS with reflink on the data disk (fast clone for synthetic fulls)
+  ansible.builtin.shell: |
+    set -e
+    fs=$(blkid -o value -s TYPE {{ hardened_repo_disk }} || true)
+    if [ "$fs" = xfs ]; then echo exists; exit 0; fi
+    [ -z "$fs" ] || { echo "refusing to format: {{ hardened_repo_disk }} holds $fs" >&2; exit 1; }
+    mkfs.xfs -b size=4096 -m reflink=1,crc=1 -L veeamrepo {{ hardened_repo_disk }}
+  args:
+    executable: /bin/bash
+  register: hardened_repo_mkfs
+  changed_when: "'exists' not in hardened_repo_mkfs.stdout"
+
+- name: Mounted at boot by label (nodev, nosuid, noexec)
+  ansible.builtin.lineinfile:
+    path: /etc/fstab
+    regexp: '\s{{ hardened_repo_mount }}\s'
+    line: "LABEL=veeamrepo {{ hardened_repo_mount }} xfs defaults,nodev,nosuid,noexec 0 2"
+  register: hardened_repo_fstab
+
+- name: Mount point
+  ansible.builtin.file:
+    path: "{{ hardened_repo_mount }}"
+    state: directory
+    mode: "0755"
+
+- name: Mount the repository volume
+  ansible.builtin.shell: |
+    set -e
+    systemctl daemon-reload
+    if ! findmnt -n {{ hardened_repo_mount }} >/dev/null; then mount {{ hardened_repo_mount }}; echo mounted
+    elif [ "{{ hardened_repo_fstab is changed }}" = True ]; then mount -o remount {{ hardened_repo_mount }}; echo remounted
+    else echo ok; fi
+  args:
+    executable: /bin/bash
+  register: hardened_repo_mounted
+  changed_when: hardened_repo_mounted.stdout != 'ok'
+
+- name: Repository folder, owned by the account, private (Veeam's requirement)
+  ansible.builtin.file:
+    path: "{{ hardened_repo_path }}"
+    state: directory
+    owner: "{{ hardened_repo_user }}"
+    group: "{{ hardened_repo_user }}"
+    mode: "0700"
+
+- name: Verify the repository host
+  ansible.builtin.include_tasks: verify.yml
