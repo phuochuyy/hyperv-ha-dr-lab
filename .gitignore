@@ -1,0 +1,52 @@
+# --- Secrets: never commit ---
+*.tfvars
+!*.tfvars.example
+*.pem
+*.key
+.env
+vault-pass*
+**/secrets/
+
+# --- Terraform ---
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# --- Ansible ---
+*.retry
+.ansible/
+
+# --- Media: raw videos go to GitHub Releases, not git ---
+docs/media/*.mp4
+docs/media/*.mkv
+docs/media/raw/
+
+# --- Editors / OS ---
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Rendered device configs (contain password hashes)
+ansible/build/
+
+# Python bytecode
+__pycache__/
+*.pyc
+
+# Ansible collections installed from ansible/requirements.yml
+ansible/collections/
+ansible/.ansible/
+
+# Veeam installers and other vendor media never live in git
+*.iso

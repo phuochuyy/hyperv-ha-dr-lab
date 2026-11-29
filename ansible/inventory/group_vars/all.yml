@@ -1,0 +1,9 @@
+# Secrets never live in the repo: they are read from user-only files on the control node
+# (shared with the companion repo: same domain, same admin account).
+lab_secrets: "{{ lookup('ansible.builtin.file', '~/.config/lab/secrets.json') | from_json }}"
+lab_ssh_key: ~/.config/lab/id_ed25519
+
+admin_host: 10.10.10.1
+ad_domain: corp.huylab.internal
+ad_netbios: CORP
+ad_domain_dn: "{{ ad_domain.split('.') | map('regex_replace', '^', 'DC=') | join(',') }}"
