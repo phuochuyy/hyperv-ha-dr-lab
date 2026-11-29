@@ -1,0 +1,17 @@
+# {{ ansible_managed }} (role guest_images): read-only image repository for the Hyper-V nodes.
+[Unit]
+Description=Lab guest images over HTTP (VLAN 20 only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=nobody
+Group=nogroup
+ExecStart=/usr/bin/python3 -m http.server 8080 --bind {{ ansible_host }} --directory /srv/images
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

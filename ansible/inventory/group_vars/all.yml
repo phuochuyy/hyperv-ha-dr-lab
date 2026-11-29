@@ -20,3 +20,17 @@ iscsi_luns:
 # Windows' default initiator name is iqn.1991-05.com.microsoft:<fqdn, lower case>. CHAP user =
 # node name, one-way CHAP secret from secrets.json (scripts/lab-secrets.sh).
 iscsi_initiator_iqn_prefix: "iqn.1991-05.com.microsoft:"
+
+# --- Clustered workloads (issue #6): small Ubuntu guests on the CSV, highly available ----------
+# Built from the official cloud image on hq-san01 (role guest_images), served to the nodes over
+# HTTP on VLAN 20, created and clustered by role clustered_guests. Static MACs from Hyper-V's
+# 00:15:5D range so cloud-init's netplan can match them.
+guest_image:
+  url: https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
+  checksum: sha256:04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94
+  size_gb: 10
+  vhdx: noble-server-cloudimg-amd64-10g.vhdx
+guest_image_server: "http://172.16.20.41:8080" # hq-san01, VLAN 20 only
+cluster_guests:
+  - { name: hq-app01, ip: 172.16.20.71, mac: "00:15:5D:03:71:01", preferred: hq-hv01, memory_mb: 512 }
+  - { name: hq-app02, ip: 172.16.20.72, mac: "00:15:5D:03:72:01", preferred: hq-hv02, memory_mb: 512 }
