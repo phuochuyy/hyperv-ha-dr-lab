@@ -1,15 +1,45 @@
 # hyperv-ha-dr-lab
 
-A two-node Hyper-V failover cluster with iSCSI shared storage, live migration, Veeam backup to an
-immutable repository, and measured disaster-recovery drills - built as code on Proxmox VE, in the
-domain of the companion repo [enterprise-ad-network-lab](https://github.com/phuochuyy/enterprise-ad-network-lab).
+A two-node Hyper-V failover cluster with iSCSI shared storage and live migration. It is backed up
+by Veeam to an immutable repository, and its disaster recovery is measured by drills. It is all
+built as code on one Proxmox VE host, in the Active Directory domain of the companion repo
+[enterprise-ad-network-lab](https://github.com/phuochuyy/enterprise-ad-network-lab).
 
-> Status: 🚧 in progress - see the milestones.
+Every claim below is backed by an **automated test or drill that runs against the live lab** and
+commits its report. There are no screenshots.
 
-## Design
+## What is built
 
-- [Architecture: hosts, networks, storage, cluster, backup, RAM budget](docs/architecture.md)
-- [Architecture Decision Records](docs/adr/)
+| Area | What | Code |
+| --- | --- | --- |
+| Nodes | hq-hv01 and hq-hv02: Windows Server 2022 Core with nested Hyper-V, five NICs each (management, VM, iSCSI A/B, live migration), domain-joined, clocks checked against the PDC | Terraform with the companion module `pve-vm`, role `hyperv_node`, [ADR-0002](docs/adr/0002-nested-hyper-v-on-proxmox.md) |
+| Storage | hq-san01: Linux LIO iSCSI target applied as code, CHAP, two independent fabrics, MPIO Round Robin on the nodes with tuned failover timers | roles `iscsi_target`, `iscsi_initiator`, [ADR-0003](docs/adr/0003-shared-storage-iscsi-lio.md) |
+| Cluster | hq-hvc01: Test-Cluster gate, Cluster Shared Volume, disk witness, named cluster networks, live migration on its own VLAN, 30 s VM resiliency period | role `failover_cluster` |
+| Workloads | Highly available Ubuntu guests on the CSV with preferred owners, clean shutdown when the cluster stops, Hyper-V VSS integration | roles `guest_images`, `clustered_guests`, `hv_guest` |
+| Backup | hq-bkp01: Veeam B&R 13 CE, unattended, in a workgroup. hq-bkr01: hardened repository (XFS reflink, immutability, single-use credentials, default-drop firewall). Encrypted jobs for the cluster's guests (Hyper-V) and for hq-dc01 / hq-fs01 (Veeam Agent), least-privilege service accounts | roles `veeam_server`, `hardened_repo`, [ADR-0004](docs/adr/0004-backup-veeam-hardened-repository.md) |
+| Recovery | Restore worker for bare-metal style restores of Proxmox VMs from agent backups. Non-authoritative DC restore through DSRM | role `restore_worker`, [ADR-0005](docs/adr/0005-restore-a-failed-dc-from-an-agent-backup.md) |
+
+Design: [architecture, networks, storage, cluster, backup, RAM budget](docs/architecture.md),
+[decision records](docs/adr/).
+
+## Evidence
+
+| Test | What it proves | Result | Report |
+| --- | --- | --- | --- |
+| `scripts/storage-path-test.sh` | Each iSCSI fabric unplugged in turn during verified write-through I/O: no I/O error, failover stall under the guests' disk timeout | 9/9 | [path-failover-report](docs/storage/path-failover-report.md) |
+| `scripts/cluster-report.sh` | Test-Cluster validation (the gate before the cluster was created) and the live cluster state | no failed category | [validation-report](docs/cluster/validation-report.md) |
+| `scripts/cluster-failover-test.sh` | Live migration of every guest under continuous ping, then a hard power-off of a node: detection, failover, RTO, failback | 20/20 | [failover-test-report](docs/cluster/failover-test-report.md) |
+| `scripts/backup-hardening-test.sh` | What a compromised Veeam server, another server and the admin host can reach on the hardened repository | 14/14 | [hardened-repo-report](docs/backup/hardened-repo-report.md) |
+| `scripts/backup-restore-test.sh` | Known content backed up, destroyed and restored: full VM restore of a clustered guest, file-level restore | 12/12 | [restore-test-report](docs/backup/restore-test-report.md) |
+| `scripts/dr-drill.sh files\|ransomware\|dc` | The DR drills below | see the table | [docs/dr](docs/dr/) |
+
+`scripts/test-all.sh` is the release check. It runs every test and drill above in dependency
+order, switching the RAM profile for each phase, and regenerates the reports. Its log is attached
+to each release.
+
+CI runs pre-commit on every push: gitleaks, terraform fmt/validate and tflint, yamllint,
+markdownlint, shellcheck, and ansible-lint. Every playbook reports
+`changed=0` on a second run.
 
 ## Disaster recovery: measured
 
@@ -25,8 +55,54 @@ table is regenerated from the reports. The targets, the method and the limits ar
 
 | Drill | Result | RTO measured (target) | RPO measured (target) | Run |
 | --- | --- | --- | --- | --- |
-| [Deleted files on a share](docs/dr/files-report.md) | ✅ 8/8 | 55 s (15 min) | 4 min 16 s (24 h) | 2026-11-30 |
-| [Ransomware on a share, Veeam server compromised](docs/dr/ransomware-report.md) | ✅ 13/13 | 67 s (1 h) | 4 min 15 s (24 h) | 2026-11-30 |
-| [Failed domain controller (non-authoritative restore)](docs/dr/dc-report.md) | ✅ 21/21 | 4 min 42 s (1 h) | 4 min 17 s (AD data 0, image 24 h) | 2026-11-30 |
+| [Deleted files on a share](docs/dr/files-report.md) | ✅ 8/8 | 54 s (15 min) | 4 min 15 s (24 h) | 2026-12-01 |
+| [Ransomware on a share, Veeam server compromised](docs/dr/ransomware-report.md) | ✅ 13/13 | 66 s (1 h) | 4 min 13 s (24 h) | 2026-12-01 |
+| [Failed domain controller (non-authoritative restore)](docs/dr/dc-report.md) | ✅ 21/21 | 4 min 45 s (1 h) | 4 min 18 s (AD data 0, image 24 h) | 2026-12-01 |
 
 <!-- dr-table:end -->
+
+## Operations
+
+- Runbooks:
+  - [Hyper-V node failure](docs/runbooks/node-failure.md);
+  - [storage path or CSV loss](docs/runbooks/storage-path-csv-loss.md);
+  - [restore from backup](docs/runbooks/restore.md): files, clustered VM, domain controller, and
+    what to do when the backups themselves are attacked.
+
+  Each runbook is rehearsed by the test or drill it links.
+- [DR plan](docs/dr/README.md): targets, the drills and their limits.
+- Each role's README lists the pitfalls found while building it, with the observed evidence.
+- The lab's RAM is switched with `scripts/lab-profile.sh off|core|cluster|backup|dr|ad-lab`. It
+  stops VMs in reverse dependency order.
+
+## Rebuild from scratch
+
+Prerequisites:
+
+- The companion repo's lab is built: the templates, the domain `corp.huylab.internal`, hq-fw01,
+  hq-dc01 and hq-fs01. Its secrets in `~/.config/lab/` are shared with this repo.
+- The Proxmox API token in `~/.config/pve/terraform-token.json`.
+- The Veeam B&R 13 ISO, downloaded with your own Veeam account, on Proxmox `local` as named in
+  `ansible/inventory/group_vars/backup_servers.yml`.
+- `terraform` and `ansible-core` (with pywinrm) on the host.
+
+```sh
+scripts/tf.sh init && scripts/tf.sh apply            # nodes, hq-san01, hq-bkp01, hq-bkr01
+scripts/lab-profile.sh backup                        # or `cluster` until the backup step
+for p in nodes storage cluster workloads backup; do scripts/ansible.sh "playbooks/$p.yml"; done
+scripts/test-all.sh 2>&1 | tee test-all.log          # the proof, about 85 min
+```
+
+## Repository layout
+
+```text
+terraform/     lab environment (the VM module comes from the companion repo, pinned by tag)
+ansible/       inventory, roles, playbooks
+tests/         test and drill runners (Python); tests/lib is shared with the companion repo
+scripts/       entry points: tf.sh, ansible.sh, lab-profile.sh, tests, drills, test-all.sh
+docs/          architecture, ADRs, runbooks, DR plan, generated reports
+```
+
+## License
+
+[MIT](LICENSE)

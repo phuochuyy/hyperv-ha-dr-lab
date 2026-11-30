@@ -25,15 +25,17 @@ REPORT = r"C:\Windows\Cluster\Reports\hq-hvc01-validation.htm"
 CATEGORIES = ["Hyper-V Configuration", "Inventory", "Network", "Storage", "System Configuration"]
 RESULT = r"(Success|Warning|Failed|Canceled|Not Applicable)"
 
+# No -Cluster <name>: over WinRM it returns nothing, silently, on a node that does not own the
+# core cluster group (role failover_cluster, pitfall 7). The local cluster service answers on either node.
 STATE = r"""
-$q = Get-ClusterQuorum -Cluster %C%
-$csv = Get-ClusterSharedVolume -Cluster %C% -Name CSV
+$q = Get-ClusterQuorum
+$csv = Get-ClusterSharedVolume -Name CSV
 @{
-  nodes = @(Get-ClusterNode -Cluster %C% | ForEach-Object { "$($_.Name) $($_.State)" })
+  nodes = @(Get-ClusterNode | ForEach-Object { "$($_.Name) $($_.State)" })
   quorum = "$($q.QuorumType), witness $($q.QuorumResource)"
   csv = "$($csv.State) at $($csv.SharedVolumeInfo.FriendlyVolumeName), owner $($csv.OwnerNode)"
-  networks = @(Get-ClusterNetwork -Cluster %C% | Sort-Object Name | ForEach-Object { "$($_.Name) $($_.Address)/$($_.AddressMask) role $([int]$_.Role) $($_.State)" })
-  ip = @(Get-ClusterResource -Cluster %C% | Where-Object ResourceType -eq 'IP Address' | ForEach-Object { "$(($_ | Get-ClusterParameter Address).Value) $($_.State)" })
+  networks = @(Get-ClusterNetwork | Sort-Object Name | ForEach-Object { "$($_.Name) $($_.Address)/$($_.AddressMask) role $([int]$_.Role) $($_.State)" })
+  ip = @(Get-ClusterResource | Where-Object ResourceType -eq 'IP Address' | ForEach-Object { "$(($_ | Get-ClusterParameter Address).Value) $($_.State)" })
   created = (Get-Item '%R%').LastWriteTime.ToString('yyyy-MM-dd HH:mm')
 } | ConvertTo-Json -Compress
 """
@@ -81,7 +83,11 @@ def main(report_file: str) -> int:
         for n in state["networks"]:
             fh.write(f"  - {n}\n")
     print(f"--- validation: {summary} - report: {report_file}")
-    return 1 if failed else 0
+    # An empty live state means the query did not reach the cluster: that is a failure, not a report.
+    blind = not state.get("nodes") or not state.get("networks")
+    if blind:
+        print("--- live cluster state is empty: the cluster cmdlets returned nothing", file=sys.stderr)
+    return 1 if failed or blind else 0
 
 
 if __name__ == "__main__":
