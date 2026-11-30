@@ -57,6 +57,13 @@
           if (((Get-ClusterOwnerNode -Group $g.name).OwnerNodes.Name -join ',') -ne ($owners -join ',')) {
               Set-ClusterOwnerNode -Group $g.name -Owners $owners; $Ansible.Changed = $true
           }
+          # What the cluster does to the VM when it takes the role offline (Stop-Cluster, last node
+          # going down): 2 = shut down through the integration service. The default, 1 = Save,
+          # leaves the guest in a saved state that the next start resumes.
+          $res = Get-ClusterGroup -Name $g.name | Get-ClusterResource | Where-Object ResourceType -eq 'Virtual Machine'
+          if (($res | Get-ClusterParameter -Name OfflineAction).Value -ne 2) {
+              $res | Set-ClusterParameter -Name OfflineAction -Value 2; $Ansible.Changed = $true
+          }
           $grp = Get-ClusterGroup -Name $g.name
           if ($grp.State -ne 'Online') { Start-ClusterGroup -Name $g.name | Out-Null; $Ansible.Changed = $true }
           if ((Get-ClusterGroup -Name $g.name).OwnerNode.Name -ne $g.preferred) {

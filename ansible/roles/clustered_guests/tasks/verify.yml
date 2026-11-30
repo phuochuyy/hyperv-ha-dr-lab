@@ -12,7 +12,9 @@
           do { $ping = Test-Connection $g.ip -Count 1 -Quiet; if (-not $ping) { Start-Sleep 5 } } until ($ping -or (Get-Date) -gt $deadline)
           $grp = Get-ClusterGroup -Name $g.name
           @{ name = $g.name; state = "$($grp.State)"; owner = $grp.OwnerNode.Name; ping = $ping
-             owners = ((Get-ClusterOwnerNode -Group $g.name).OwnerNodes.Name -join ',') }
+             owners = ((Get-ClusterOwnerNode -Group $g.name).OwnerNodes.Name -join ',')
+             offline_action = [int](Get-ClusterGroup -Name $g.name | Get-ClusterResource |
+                 Where-Object ResourceType -eq 'Virtual Machine' | Get-ClusterParameter -Name OfflineAction).Value }
       }
       $out
   register: clustered_guests_state
@@ -25,5 +27,6 @@
       - s | map(attribute='state') | unique == ['Online']
       - s | map(attribute='ping') | unique == [true]
       - s | map(attribute='owner') | list == cluster_guests | map(attribute='preferred') | list
+      - s | map(attribute='offline_action') | unique == [2] # shut down, not save
     fail_msg: "{{ s | to_json }}"
     quiet: true
