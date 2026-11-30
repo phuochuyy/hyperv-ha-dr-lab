@@ -36,6 +36,9 @@ all:
         hq-san01:
           ansible_host: 172.16.20.41
           pve_vmid: 311
+    restore_workers: # writes Veeam-published disk images onto new Proxmox disks (DR drills)
+      hosts:
+        hq-san01:
     hv_guests: # the clustered Ubuntu guests (role clustered_guests creates them)
       hosts:
         hq-app01:
