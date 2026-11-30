@@ -4,7 +4,7 @@
 #   cluster - storage path failover, cluster validation report, cluster failover (hard node power-off)
 #   backup  - hardened repository probes, restore test (full VM and file-level restore)
 #   dr      - the three DR drills (deleted files, ransomware, failed DC)
-# Takes about 2 h and is disruptive: a node is powered off, hq-app01 is replaced by its restore,
+# Takes about 75 min and is disruptive: a node is powered off, hq-app01 is replaced by its restore,
 # hq-dc01 by its own. Exit code: number of failed suites.
 #
 # Usage: scripts/test-all.sh 2>&1 | tee test-all.log

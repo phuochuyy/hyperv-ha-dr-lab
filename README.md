@@ -90,7 +90,7 @@ Prerequisites:
 scripts/tf.sh init && scripts/tf.sh apply            # nodes, hq-san01, hq-bkp01, hq-bkr01
 scripts/lab-profile.sh backup                        # or `cluster` until the backup step
 for p in nodes storage cluster workloads backup; do scripts/ansible.sh "playbooks/$p.yml"; done
-scripts/test-all.sh 2>&1 | tee test-all.log          # the proof, about 2 h
+scripts/test-all.sh 2>&1 | tee test-all.log          # the proof, about 75 min
 ```
 
 ## Repository layout

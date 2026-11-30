@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-11-30
+
+First release. Release check `scripts/test-all.sh`: 8 suites, 0 failed, 73 min (log attached to the release).
+
 ### Added
 
 - Repository bootstrap: pre-commit (gitleaks, terraform, yamllint, markdownlint, shellcheck, ansible-lint), CI lint workflow, issue and PR templates
@@ -36,3 +40,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 - Storage path test: works once the cluster exists, writing through the Cluster Shared Volume instead of the raw volume
 - iSCSI target: SCSI-3 persistent reservations failed ("device not ready") because LIO's APTPL directory `pr/` did not exist on Ubuntu
 - Shutting the lab down left hq-app02 in a saved state: clustered VM resources now use `OfflineAction` = Shutdown, and `scripts/lab-profile.sh` stops VMs in reverse dependency order, with new profiles `off` and `dr` (issue #19)
+
+[Unreleased]: https://github.com/phuochuyy/hyperv-ha-dr-lab/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/phuochuyy/hyperv-ha-dr-lab/releases/tag/v1.0.0
