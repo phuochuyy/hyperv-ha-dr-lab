@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Storage path failover test: unplug each iSCSI fabric NIC of hq-hv01 in turn (Proxmox
 # link_down) during verified I/O; write docs/storage/path-failover-report.md. Needs the
-# cluster profile (scripts/lab-profile.sh cluster) and playbooks/storage.yml applied. Runs
-# before the cluster exists (the first node owns the shared disks then).
+# cluster profile (scripts/lab-profile.sh cluster) and playbooks/storage.yml applied. Works
+# before the cluster exists and after (through the Cluster Shared Volume).
 #
 # Usage: scripts/storage-path-test.sh
 set -euo pipefail

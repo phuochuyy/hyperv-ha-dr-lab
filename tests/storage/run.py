@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Storage path failover test: pull each iSCSI "cable" in turn while a node does verified I/O.
 
-On the first Hyper-V node (the only one with the shared disks online before the cluster
-exists), a writer writes 4 MiB blocks with write-through to the CSV LUN, reads each one back
+On the first Hyper-V node, a writer writes 4 MiB blocks with write-through to the CSV LUN (the
+raw volume before the cluster exists, the Cluster Shared Volume after), reads each one back
 and compares its hash, for the whole test. Meanwhile the orchestrator sets link_down on the
 node's iSCSI-A NIC through the Proxmox API (a pulled cable), restores it, waits for both paths
 to be active/optimized again, then does the same with iSCSI-B.
@@ -40,9 +40,16 @@ WRITER = r"""
 $ErrorActionPreference = 'Stop'
 # Write through the volume's GUID path: no drive letter to add or remove. Removing an access path
 # at the end once blocked for 43 min (Storage Management API) while MPIO was re-adding a path.
-$disk = Get-Disk | Where-Object { $_.BusType -eq 'iSCSI' -and [math]::Abs($_.Size - %LUN%GB) -lt 1GB }
-$vol = Get-Partition -DiskNumber $disk.Number | Where-Object Type -eq 'Basic' | Get-Volume
-$dir = Join-Path $vol.Path 'pathtest'; [IO.Directory]::CreateDirectory($dir) | Out-Null
+# Once the cluster exists, the LUN is a Cluster Shared Volume: write through its path on this
+# node (direct I/O over this node's own MPIO paths), not the raw volume.
+$csv = Get-ClusterSharedVolume -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($csv) {
+    $base = $csv.SharedVolumeInfo[0].FriendlyVolumeName
+} else {
+    $disk = Get-Disk | Where-Object { $_.BusType -eq 'iSCSI' -and [math]::Abs($_.Size - %LUN%GB) -lt 1GB }
+    $base = (Get-Partition -DiskNumber $disk.Number | Where-Object Type -eq 'Basic' | Get-Volume).Path
+}
+$dir = Join-Path $base "pathtest-$env:COMPUTERNAME"; [IO.Directory]::CreateDirectory($dir) | Out-Null
 $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
 $sha = [Security.Cryptography.SHA256]::Create()
 $buf = New-Object byte[] (4MB); $ops = 0; $errors = @(); $max = 0; $slow = @()

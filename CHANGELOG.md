@@ -26,9 +26,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
   - failed DC: power cut and disk lost; a non-authoritative restore through vPower NFS and a restore worker, completed in DSRM, where the AD database is flagged as restored (ADR-0005)
 - Role `restore_worker` (hq-san01): NFS client for Veeam-published disks, rpcbind masked
 - DR plan with RTO/RPO targets (`docs/dr/README.md`), ADR-0005
+- Runbooks (issue #10): Hyper-V node failure, storage path or CSV loss, restore from backup (files, clustered VM, domain controller, backups under attack)
+- `scripts/test-all.sh`, the release check: every test and DR drill in dependency order, switching the RAM profile per phase (`tests/lib/wait_ready.py` waits for services, not just VMs)
+- README: what is built, evidence table, operations, rebuild steps
 
 ### Fixed
 
 - Node clock guardrail (issue #3) synchronised the nodes to the PDC while the whole forest ran 42 min behind UTC: the host had been suspended and every VM clock froze with it (companion repo RCA 2026-11-30). The backup hosts now follow the firewall's NTP, which follows the host's chrony
+- Storage path test: works once the cluster exists, writing through the Cluster Shared Volume instead of the raw volume
 - iSCSI target: SCSI-3 persistent reservations failed ("device not ready") because LIO's APTPL directory `pr/` did not exist on Ubuntu
 - Shutting the lab down left hq-app02 in a saved state: clustered VM resources now use `OfflineAction` = Shutdown, and `scripts/lab-profile.sh` stops VMs in reverse dependency order, with new profiles `off` and `dr` (issue #19)
