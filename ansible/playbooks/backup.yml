@@ -2,6 +2,12 @@
 # The hardened repository opens its single-use deployment window only while Veeam's Data Mover
 # is not installed on it. The window must close even when the Veeam play fails: a failure there is
 # recorded (rescue), the window is closed, and the run fails at the end.
+- name: Restore worker for the DR drills
+  hosts: restore_workers
+  become: true
+  roles:
+    - restore_worker
+
 - name: Hardened repository (window open if the Data Mover is not deployed yet)
   hosts: hardened_repos
   become: true

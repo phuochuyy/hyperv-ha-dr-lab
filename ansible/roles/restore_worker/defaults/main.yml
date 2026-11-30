@@ -1,0 +1,3 @@
+---
+# Where the DR drill mounts the disks Veeam publishes (vPower NFS, read-only).
+restore_worker_mount: /mnt/veeam-publish
