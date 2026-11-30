@@ -41,7 +41,7 @@ Previous Versions.
 2. `scripts/dr-drill.sh files|ransomware|dc|all`. Each drill writes `docs/dr/<drill>-report.md`
    and updates the table in the README. `scripts/dr-drill.sh summary` only rebuilds the table.
 
-Expect about 6 min for `files`, 12 min for `ransomware` and 25 min for `dc`. They are
+Expect about 6 min for `files`, 12 min for `ransomware` and 15 min for `dc`. They are
 destructive for their own data only:
 
 - `files` and `ransomware` work in their own folders and delete them at the end;

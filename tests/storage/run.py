@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Storage path failover test: pull each iSCSI "cable" in turn while a node does verified I/O.
 
-On the first Hyper-V node (the only one with the shared disks online before the cluster
-exists), a writer writes 4 MiB blocks with write-through to the CSV LUN, reads each one back
+On the first Hyper-V node, a writer writes 4 MiB blocks with write-through to the CSV LUN (the
+raw volume before the cluster exists, the Cluster Shared Volume after), reads each one back
 and compares its hash, for the whole test. Meanwhile the orchestrator sets link_down on the
 node's iSCSI-A NIC through the Proxmox API (a pulled cable), restores it, waits for both paths
 to be active/optimized again, then does the same with iSCSI-B.
@@ -30,6 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 NODE = {"name": "hq-hv01", "ip": "172.16.20.31", "vmid": 301}
 FABRICS = [("iSCSI-A", "net2"), ("iSCSI-B", "net3")]  # Windows adapter, Proxmox NIC
 LUN_GB = 50  # the CSV LUN
+CSV_PATH = r"C:\ClusterStorage\CSV"  # cluster_csv_mount (role failover_cluster)
 SCHEDULE = 40  # seconds per phase: steady, A down, recover, B down, recover
 DURATION = SCHEDULE * 5 + 20
 # At most a Linux guest's default 30 s SCSI command timeout: a longer stall can turn a guest's
@@ -40,9 +41,17 @@ WRITER = r"""
 $ErrorActionPreference = 'Stop'
 # Write through the volume's GUID path: no drive letter to add or remove. Removing an access path
 # at the end once blocked for 43 min (Storage Management API) while MPIO was re-adding a path.
-$disk = Get-Disk | Where-Object { $_.BusType -eq 'iSCSI' -and [math]::Abs($_.Size - %LUN%GB) -lt 1GB }
-$vol = Get-Partition -DiskNumber $disk.Number | Where-Object Type -eq 'Basic' | Get-Volume
-$dir = Join-Path $vol.Path 'pathtest'; [IO.Directory]::CreateDirectory($dir) | Out-Null
+# Once the cluster exists, the LUN is a Cluster Shared Volume: write through its path on this
+# node (direct I/O over this node's own MPIO paths), not the raw volume. Tested by path: with
+# ErrorActionPreference Stop, Get-ClusterSharedVolume -ErrorAction SilentlyContinue ended this
+# script silently, with exit 0, in a fresh WinRM session.
+if (Test-Path '%CSV%') {
+    $base = '%CSV%'
+} else {
+    $disk = Get-Disk | Where-Object { $_.BusType -eq 'iSCSI' -and [math]::Abs($_.Size - %LUN%GB) -lt 1GB }
+    $base = (Get-Partition -DiskNumber $disk.Number | Where-Object Type -eq 'Basic' | Get-Volume).Path
+}
+$dir = Join-Path $base "pathtest-$env:COMPUTERNAME"; [IO.Directory]::CreateDirectory($dir) | Out-Null
 $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
 $sha = [Security.Cryptography.SHA256]::Create()
 $buf = New-Object byte[] (4MB); $ops = 0; $errors = @(); $max = 0; $slow = @()
@@ -66,7 +75,7 @@ try {
     [IO.Directory]::Delete($dir, $true)
 }
 @{ ops = $ops; mib = $ops * 4; errors = $errors; max_ms = [int]$max; slow = $slow } | ConvertTo-Json -Compress
-""".replace("%LUN%", str(LUN_GB)).replace("%DURATION%", str(DURATION))
+""".replace("%LUN%", str(LUN_GB)).replace("%DURATION%", str(DURATION)).replace("%CSV%", CSV_PATH)
 
 # MPIO disks from WMI, paths from "mpclaim -s -d <n>". Not mpclaim's summary table: while a path
 # changes it fails to query a disk ("QuerySingle failed ... Error 37") and leaves it out.
@@ -117,7 +126,14 @@ def main(report_file: str) -> int:
     before = optimized()
     record(before == [2, 2], "before: both paths active/optimized on both LUNs", f"optimized per disk {before}")
     result = {}
-    writer = threading.Thread(target=lambda: result.update(json.loads(node.ps(WRITER))), daemon=True)
+    def write() -> None:
+        try:
+            out = node.ps(WRITER)
+            result.update(json.loads(out) if out else {"errors": ["writer printed nothing"]})
+        except Exception as exc:  # surface it in the report instead of losing it with the thread
+            result.update({"errors": [f"writer: {str(exc)[:160]}"]})
+
+    writer = threading.Thread(target=write, daemon=True)
     writer.start()
     event(f"writer started: 4 MiB write-through + read-back verify, {DURATION} s")
     try:
