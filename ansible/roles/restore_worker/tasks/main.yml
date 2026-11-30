@@ -1,0 +1,34 @@
+# Restore worker (issue #9): a Linux host that writes a Veeam backup's disk image onto a new
+# Proxmox disk, for a bare-metal style restore of a Proxmox VM backed up with Veeam Agent.
+# Veeam publishes the disks read-only over its vPower NFS, to this host's address only
+# (Publish-VBRBackupDisk -AllowedIps); this role only adds the NFS client.
+- name: NFS client
+  ansible.builtin.apt:
+    name: nfs-common
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 3600
+
+# nfs-common pulls in rpcbind, listening on every interface (the iSCSI fabrics included). An
+# NFSv3 mount with `nolock` asks the server's portmapper, not a local one, so it is not needed.
+- name: No local rpcbind
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+    masked: true
+  loop: [rpcbind.socket, rpcbind.service]
+
+- name: Mount point for published disks
+  ansible.builtin.file:
+    path: "{{ restore_worker_mount }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Nothing listens on the portmapper port
+  ansible.builtin.command: ss -Hlnt sport = :111
+  register: restore_worker_rpc
+  changed_when: false
+  failed_when: restore_worker_rpc.stdout | length > 0
