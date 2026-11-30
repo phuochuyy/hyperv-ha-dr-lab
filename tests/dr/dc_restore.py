@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""DR drill - failed domain controller: hq-dc01 loses power and its disk; restore it non-authoritatively.
+r"""DR drill - failed domain controller: hq-dc01 loses power and its disk; restore it non-authoritatively.
 
 hq-dc01 holds every FSMO role, DNS and DHCP (in failover with br-dc01). The drill destroys it
 the way hardware fails, rebuilds it from its Veeam Agent backup on a new disk, and proves the
@@ -24,18 +24,19 @@ The restore, like a replacement server:
    (`Publish-VBRBackupDisk`).
 7. The worker writes the image onto the new disk and moves the GPT backup header to the disk's
    end.
-8. The API moves the disk to hq-dc01 as its system disk.
-9. hq-dc01 gets a **new VM-GenerationID**. A Windows DC compares it with the value it stored. On a
-   mismatch it knows it was restored, and before it serves anything it:
+8. The worker **marks the AD database as restored**, offline, before the first boot. It sets
+   `NTDS\Parameters\Database restored from backup` = 1 in the image's SYSTEM hive (ntfs-3g,
+   hivexregedit). Supported restore tools set the same flag. When the DC starts, it:
    - resets its invocationID (other DCs then replicate everything written since P back to it);
-   - discards its RID pool;
-   - does a non-authoritative SYSVOL sync.
-   An image restore without a new ID would be a USN rollback.
+   - discards its RID pool.
+   An image restore without the flag would be a USN rollback. Proxmox lets only root@pam change
+   `vmgenid`, the other way to signal a restore, and the lab's automation has no root (ADR-0005).
+9. The API moves the disk to hq-dc01 as its system disk.
 10. Boot.
 
 Verify:
-- the Generation ID change is logged;
-- the invocationID changed;
+- the invocationID change is logged (event 1109), and the RID pool was invalidated (event 16654);
+- the invocationID changed, and a new user created on hq-dc01 gets a SID nobody else has;
 - both post-backup users are on hq-dc01 again, including the one it wrote itself;
 - replication has no failures both ways;
 - no USN rollback (event 2095, "Dsa Not Writable");
@@ -75,6 +76,7 @@ NCS = ["DC=corp,DC=huylab,DC=internal", "CN=Configuration,DC=corp,DC=huylab,DC=i
 SLOT, SERIAL, SIZE_GB = "scsi9", "dr-restore", 40
 DEV = f"/dev/disk/by-id/scsi-SQEMU_QEMU_HARDDISK_{SERIAL}"  # udev names it after the serial (VPD page 0x80)
 MOUNT = "/mnt/veeam-publish"  # role restore_worker
+SYS_MOUNT = "/mnt/dr-system"  # the restored system volume, while the flag is set
 RTO_TARGET_S = 60 * 60
 
 # Replication state as seen by one DC (run on that DC: repadmin cannot bind to another DC over WinRM).
@@ -91,6 +93,33 @@ $dc = Get-ADDomainController -Identity '%NAME%' -Server localhost
 "users=$(@('%U1%', '%U2%' | Where-Object { Get-ADUser -Filter "SamAccountName -eq '$_'" -Server localhost }).Count)"
 "sysvol=$(@(Get-SmbShare -Name SYSVOL, NETLOGON -ErrorAction SilentlyContinue).Count)"
 "ready=$((Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters).SysvolReady)"
+"""
+# On the worker: mount the image's Windows volume and set the restored-database flag in the
+# current control set. hivexregedit --merge adds the value; hivexsh's setval would replace every
+# value of the key. A clean hive (equal sequence numbers) means Windows replays no log over it.
+MARK_RESTORED = r"""set -e
+dev=$(readlink -f %DEV%); partprobe "$dev"; udevadm settle
+part=$(lsblk -nrpo NAME,PARTTYPE "$dev" | awk 'tolower($2)=="ebd0a0a2-b9e5-4433-87c0-68b6b72699c7" {print $1}' | tail -1)
+mkdir -p %MNT%; ntfs-3g -o rw "$part" %MNT%
+trap 'umount %MNT%' EXIT
+h=%MNT%/Windows/System32/config/SYSTEM
+cs=$(printf 'ControlSet%03d' "$(hivexget "$h" '\Select' Current)")
+echo "set=$cs"
+echo "before=$(hivexget "$h" "\\$cs\\Services\\NTDS\\Parameters" | wc -l)"
+printf 'Windows Registry Editor Version 5.00\n\n[HKEY_LOCAL_MACHINE\\SYSTEM\\%s\\Services\\NTDS\\Parameters]\n"Database restored from backup"=dword:00000001\n' "$cs" > /run/ntds-restored.reg
+hivexregedit --merge --prefix 'HKEY_LOCAL_MACHINE\SYSTEM' "$h" /run/ntds-restored.reg
+echo "after=$(hivexget "$h" "\\$cs\\Services\\NTDS\\Parameters" | wc -l)"
+echo "flag=$(hivexget "$h" "\\$cs\\Services\\NTDS\\Parameters" 'Database restored from backup')"
+python3 -c 'import struct,sys; b=open(sys.argv[1],"rb").read(12); print("seq1=%d\nseq2=%d" % struct.unpack("<II", b[4:12]))' "$h"
+"""
+# A new user on the restored DC: its RID, the post-backup user's RID, and how many objects hold the new SID.
+RID_CHECK = r"""
+New-ADUser -Name '%NEW%' -SamAccountName '%NEW%' -Enabled $false -Description 'DR drill' -Server localhost
+$n = (Get-ADUser '%NEW%' -Server localhost).SID
+$o = (Get-ADUser '%OLD%' -Server localhost).SID
+"new=$($n.Value.Split('-')[-1])"
+"old=$($o.Value.Split('-')[-1])"
+"dupes=$(@(Get-ADObject -Filter "objectSid -eq '$($n.Value)'" -Server localhost).Count)"
 """
 DCDIAG = ("dcdiag /s:localhost /test:Advertising /test:Replications /test:FsmoCheck /test:KnowsOfRoleHolders "
           "/test:RidManager /test:NetLogons /test:SysVolCheck /test:Services /q")
@@ -122,7 +151,7 @@ def rollback(old_disk: str, boot: str) -> None:
     for x in veeam(Win(BKP["name"], BKP["ip"]), "\"ids=$((Get-VBRPublishedBackupDiskSession).Id -join ',')\"").get("ids", "").split(","):
         if x:
             veeam(Win(BKP["name"], BKP["ip"]), f"Unpublish-VBRBackupDisk -Session (Get-VBRPublishedBackupDiskSession -Id '{x}') | Out-Null")
-    worker(f"umount {MOUNT} 2>/dev/null; d=$(readlink -f {DEV}) && echo 1 > /sys/block/${{d##*/}}/device/delete; true")
+    worker(f"umount {MOUNT} {SYS_MOUNT} 2>/dev/null; d=$(readlink -f {DEV}) && echo 1 > /sys/block/${{d##*/}}/device/delete; true")
     drill_vol = config(WORKER["vmid"]).get(SLOT, "").split(",")[0]
     if drill_vol:
         set_config(WORKER["vmid"], delete=SLOT)  # detached: the volume becomes unusedN
@@ -135,6 +164,10 @@ def rollback(old_disk: str, boot: str) -> None:
         if "scsi0" in cfg:
             set_config(DC["vmid"], delete="scsi0")
         set_config(DC["vmid"], scsi0=old_disk, boot=boot)
+    # The health gate made sure hq-dc01 had no unused disk before the drill: any now is the drill's.
+    for key, v in config(DC["vmid"]).items():
+        if key.startswith("unused") and v != vol:
+            set_config(DC["vmid"], delete=key)
     if (api("GET", f"qemu/{DC['vmid']}/status/current").get("data") or {}).get("status") != "running":
         wait_task(api("POST", f"qemu/{DC['vmid']}/status/start", [])["data"])
     print(f"!!! hq-dc01 is back on {vol}; check unused disks on VMs {DC['vmid']} and {WORKER['vmid']}", flush=True)
@@ -160,7 +193,7 @@ def main(report_file: str) -> int:
                    f"DHCP failover {dhcp}; leftovers {'none' if clean else 'PRESENT'}"):
         return d.write(report_file)
     old_inv = kv(dc.ps(HEALTH.replace("%NAME%", DC["name"]).replace("%U1%", "-").replace("%U2%", "-")))["invocation"]
-    old_genid, old_disk, boot = cfg.get("vmgenid", ""), cfg["scsi0"], cfg.get("boot", "order=scsi0")
+    old_disk, boot = cfg["scsi0"], cfg.get("boot", "order=scsi0")
 
     # 2. Backup.
     d.event(f"nightly backup: {JOB}")
@@ -170,7 +203,7 @@ def main(report_file: str) -> int:
 
     # 3. Post-backup AD changes, one per DC, each replicated to the other DC.
     tok = rnd.token_hex(3)
-    u_partner, u_local = f"drill-br-{tok}", f"drill-hq-{tok}"
+    u_partner, u_local, u_rid = f"drill-br-{tok}", f"drill-hq-{tok}", f"drill-rid-{tok}"
     partner.ps(f"New-ADUser -Name '{u_partner}' -SamAccountName '{u_partner}' -Enabled $false -Description 'DR drill' -Server localhost; "
                + REPLICATE.replace("%SRC%", DC["name"]))
     dc.ps(f"New-ADUser -Name '{u_local}' -SamAccountName '{u_local}' -Enabled $false -Description 'DR drill' -Server localhost; "
@@ -227,6 +260,16 @@ def main(report_file: str) -> int:
             raise RuntimeError("image written to the new disk, GPT valid")
         veeam(bkp, f"Unpublish-VBRBackupDisk -Session (Get-VBRPublishedBackupDiskSession -Id '{r.get('session')}') | Out-Null")
         d.event(f"image written in {copy_s:.0f} s, publication removed")
+        rc, out = worker(MARK_RESTORED.replace("%DEV%", DEV).replace("%MNT%", SYS_MOUNT))
+        flag = kv(out)
+        if not d.check(rc == 0 and flag.get("flag") == "1" and int(flag.get("after", 0)) == int(flag.get("before", -1)) + 1
+                       and flag.get("seq1") == flag.get("seq2"),
+                       "AD database marked as restored, offline, before the first boot (non-authoritative)",
+                       f"{flag.get('set')}/Services/NTDS/Parameters 'Database restored from backup' = {flag.get('flag')}; "
+                       f"{flag.get('before')} -> {flag.get('after')} values; hive clean (sequence {flag.get('seq1')}/{flag.get('seq2')})"
+                       + ("" if rc == 0 else f"; {out[-200:]}")):
+            raise RuntimeError("AD database marked as restored")
+        d.event("AD database marked as restored in the image's registry")
 
         # 8. Move the disk from the worker to hq-dc01. Proxmox moves a disk between VMs only while the
         # source VM is stopped or the disk is detached (unusedN): the guest lets go of the device, the
@@ -238,12 +281,12 @@ def main(report_file: str) -> int:
         wait_task(api("POST", f"qemu/{WORKER['vmid']}/move_disk",
                       [("disk", src_key), ("target-vmid", str(DC["vmid"])), ("target-disk", "scsi0")])["data"], 600)
         new_vol = config(DC["vmid"])["scsi0"].split(",")[0]  # renamed to vm-201-disk-N
-        # Same drive options as before (the companion repo's Terraform), same boot order, new Generation ID.
-        set_config(DC["vmid"], scsi0=",".join([new_vol] + old_disk.split(",")[1:]), boot=boot, vmgenid="1")
+        # Same drive options as before (the companion repo's Terraform), same boot order.
+        set_config(DC["vmid"], scsi0=",".join([new_vol] + old_disk.split(",")[1:]), boot=boot)
         new_cfg = config(DC["vmid"])
-        if not d.check(new_cfg.get("scsi0", "").startswith(new_vol) and new_cfg.get("vmgenid") not in ("", old_genid),
-                       "new disk attached to hq-dc01 as its system disk, new VM-GenerationID",
-                       f"scsi0 {new_vol}; vmgenid {old_genid[:8]}… -> {new_cfg.get('vmgenid', '')[:8]}…"):
+        if not d.check(new_cfg.get("scsi0", "").startswith(new_vol) and new_cfg.get("boot") == boot,
+                       "new disk attached to hq-dc01 as its system disk",
+                       f"scsi0 {new_vol} with the original drive options, boot {new_cfg.get('boot')}"):
             raise RuntimeError("new disk attached to hq-dc01")
     except Exception:
         rollback(old_disk, boot)
@@ -275,17 +318,27 @@ def main(report_file: str) -> int:
     ev = kv(dc.ps(r"""
 $since = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
 $ds = Get-WinEvent -FilterHashtable @{LogName='Directory Service'; StartTime=$since} -ErrorAction SilentlyContinue
-$g = $ds | Where-Object Message -match 'Generation ID' | Select-Object -First 1
-"genid=$(if ($g) { "$($g.Id): " + ($g.Message -split "`n")[0] })"
+$g = $ds | Where-Object Id -eq 1109 | Select-Object -First 1
+"inv_event=$(if ($g) { "$($g.Id): " + ($g.Message -split "`n")[0] })"
+$r = Get-WinEvent -FilterHashtable @{LogName='System'; Id=16654; StartTime=$since} -ErrorAction SilentlyContinue | Select-Object -First 1
+"rid_event=$(if ($r) { "$($r.Id): " + ($r.Message -split "`n")[0] })"
 "rollback=$(@($ds | Where-Object Id -eq 2095).Count)"
 "notwritable=$((Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\NTDS\Parameters).'Dsa Not Writable')"
 $f = Get-WinEvent -FilterHashtable @{LogName='DFS Replication'; StartTime=$since} -ErrorAction SilentlyContinue | Where-Object Id -in 4602, 4604, 4614
 "dfsr=$(($f | Sort-Object TimeCreated | ForEach-Object Id | Select-Object -Unique) -join ',')"
 "dhcp=$((Get-DhcpServerv4Failover).State)"
 """))
-    d.check(bool(ev.get("genid")), "the DC detected the VM-GenerationID change (Directory Service log)", ev.get("genid", "")[:200] or "no event")
+    d.check(bool(ev.get("inv_event")), "the DC detected the restore and changed its invocationID (Directory Service event 1109)",
+            ev.get("inv_event", "")[:200] or "no event")
     d.check(h.get("invocation") not in ("", old_inv), "invocationID reset (the restored database is a new replication identity)",
             f"{old_inv[:8]}… -> {h.get('invocation', '')[:8]}…")
+    # The image's RID pool had already issued a RID after the backup (to the post-backup user): it
+    # must have been thrown away, so that no SID is handed out twice.
+    rid = kv(dc.ps(RID_CHECK.replace("%NEW%", u_rid).replace("%OLD%", u_local)))
+    d.check(bool(ev.get("rid_event")) and rid.get("dupes") == "1" and rid.get("new") != rid.get("old"),
+            "RID pool invalidated (event 16654): a new user gets a SID nobody else has",
+            f"{(ev.get('rid_event') or 'no 16654 event')[:120]}; RID of {u_rid} {rid.get('new')} vs {u_local} {rid.get('old')}, "
+            f"{rid.get('dupes')} object with that SID")
     d.check(h.get("users") == "2", "AD changes since the backup are back (non-authoritative: replicated in from br-dc01)",
             f"{u_partner} (written on br-dc01) and {u_local} (written on hq-dc01 itself): {h.get('users')}/2")
     d.check(repl_a.get("failures") == "0" and repl_b.get("failures") == "0", "replication has no failures, both directions",
@@ -317,14 +370,14 @@ $f = Get-WinEvent -FilterHashtable @{LogName='DFS Replication'; StartTime=$since
                    f"image copy {copy_s:.0f} s of the RTO.")
 
     # Clean up: drill users; the old disk only if the drill passed (else it stays for rollback).
-    partner.ps(f"'{u_partner}', '{u_local}' | ForEach-Object {{ Remove-ADUser -Identity $_ -Server localhost -Confirm:$false }}")
+    partner.ps(f"'{u_partner}', '{u_local}', '{u_rid}' | ForEach-Object {{ Remove-ADUser -Identity $_ -Server localhost -Confirm:$false }}")
     dc.ps(REPLICATE.replace("%SRC%", PARTNER["name"]))
     if d.failures == 0:
         set_config(DC["vmid"], delete=lost)
         d.event(f"old disk {old_disk.split(',')[0]} deleted, drill users removed")
     else:
         d.event(f"drill FAILED: old disk kept as {lost} on VM {DC['vmid']} for rollback "
-                f"(stop the VM, detach scsi0, re-attach {lost} as scsi0, restore vmgenid {old_genid})")
+                f"(stop the VM, detach scsi0, re-attach {lost} as scsi0)")
     return d.write(report_file)
 
 
