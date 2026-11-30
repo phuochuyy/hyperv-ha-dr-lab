@@ -19,7 +19,7 @@ ORDER = ["files", "ransomware", "dc"]
 TARGETS = {  # what the business was promised (docs/dr/README.md); measured values are checked against them in the drills
     "files": ("15 min", "24 h"),
     "ransomware": ("1 h", "24 h"),
-    "dc": ("1 h", "0 for AD data (24 h for the DC image)"),
+    "dc": ("1 h", "AD data 0, image 24 h"),
 }
 
 

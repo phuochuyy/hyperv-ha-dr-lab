@@ -368,7 +368,7 @@ $f = Get-WinEvent -FilterHashtable @{LogName='DFS Replication'; StartTime=$since
             f"hq-dc01 inbound {repl_a.get('failures')} over {repl_a.get('rows')} links, br-dc01 inbound {repl_b.get('failures')} over {repl_b.get('rows')}")
     d.check(ev.get("rollback") == "0" and not ev.get("notwritable"), "no USN rollback (no event 2095, database writable)",
             f"2095 events: {ev.get('rollback')}, 'Dsa Not Writable': {ev.get('notwritable') or 'absent'}")
-    d.check(h.get("sysvol") == "2" and h.get("ready") == "1", "SYSVOL and NETLOGON shared (non-authoritative SYSVOL sync)",
+    d.check(h.get("sysvol") == "2" and h.get("ready") == "1", "SYSVOL and NETLOGON shared, SYSVOL ready",
             f"shares {h.get('sysvol')}/2, SysvolReady={h.get('ready')}, DFSR events {ev.get('dfsr') or 'none'}")
     diag_fail = re.findall(r"failed test (\w+)", diag)
     d.check(not diag_fail, "dcdiag: Advertising, Replications, FSMO, RID manager, NetLogons, SysVol, Services",
