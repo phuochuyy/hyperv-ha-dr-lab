@@ -25,3 +25,4 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 - Node clock guardrail (issue #3) synchronised the nodes to the PDC while the whole forest ran 42 min behind UTC: the host had been suspended and every VM clock froze with it (companion repo RCA 2026-11-30). The backup hosts now follow the firewall's NTP, which follows the host's chrony
 - iSCSI target: SCSI-3 persistent reservations failed ("device not ready") because LIO's APTPL directory `pr/` did not exist on Ubuntu
+- Shutting the lab down left hq-app02 in a saved state: clustered VM resources now use `OfflineAction` = Shutdown, and `scripts/lab-profile.sh` stops VMs in reverse dependency order, with new profiles `off` and `dr` (issue #19)

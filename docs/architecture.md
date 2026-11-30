@@ -128,7 +128,13 @@ order and shuts down the lab VMs that are not in it.
 | `core` | hq-fw01, hq-dc01 (companion repo) | 3.5 GB |
 | `cluster` | core + hq-san01, hq-hv01, hq-hv02 | 12.5 GB |
 | `backup` | cluster + hq-fs01, hq-bkp01, hq-bkr01 | 22 GB: close the desktop browser first |
+| `dr` | core + br-fw01, br-dc01, hq-fs01, hq-san01, hq-bkp01, hq-bkr01: the DR drills, no cluster | 17 GB |
 | `ad-lab` | the companion repo's whole lab (to run its tests) | 16.5 GB |
+| `off` | nothing: every lab VM shut down, in dependency order | 0 |
+
+VMs are stopped in the reverse of their dependencies: backup, clients, the Hyper-V nodes one at
+a time (the first drains its roles to the second; the last one going down shuts the guests down,
+see `OfflineAction` in role `clustered_guests`), storage, file server, DCs, firewalls.
 
 The companion repo's Branch site and clients (br-fw01, br-dc01, br-cl01) and hq-lnx01 are
 stopped in this repo's profiles. Its domain keeps working on hq-dc01 alone. DHCP failover shows
