@@ -18,7 +18,7 @@ from the reports here by `scripts/dr-drill.sh`.
 | --- | --- | --- | --- | --- |
 | File shares | Files or folders deleted | 15 min | 24 h | Veeam Agent backup of hq-fs01 (daily), file-level restore to the original location with NTFS permissions |
 | File shares | Ransomware, backup server compromised | 1 h | 24 h | Hardened repository: restore points immutable for 7 days, even for Veeam's administrator. Restore from the last clean point |
-| Active Directory | A DC lost (hardware, disk) | 1 h | 0 for directory data | Veeam Agent backup of each DC (application-aware). Non-authoritative restore with a new VM-GenerationID ([ADR-0005](../adr/0005-restore-a-failed-dc-from-an-agent-backup.md)); replication from the surviving DC fills the gap |
+| Active Directory | A DC lost (hardware, disk) | 1 h | 0 for directory data | Veeam Agent backup of each DC (application-aware). Non-authoritative restore: the image boots into DSRM, where the database is flagged as restored ([ADR-0005](../adr/0005-restore-a-failed-dc-from-an-agent-backup.md)); replication from the surviving DC fills the gap |
 | Clustered VMs | A Hyper-V node lost | 5 min | 0 | Failover cluster ([failover test](../cluster/failover-test-report.md)) |
 | Clustered VMs | A VM corrupted | 30 min | 24 h | Veeam full VM restore ([restore test](../backup/restore-test-report.md)) |
 
@@ -32,7 +32,7 @@ Previous Versions.
 | --- | --- | --- | --- | --- |
 | [Deleted files](files-report.md) | `scripts/dr-drill.sh files` | A project folder (24 files, 3 subfolders, one with its own permissions) deleted from the IT share | Veeam file-level restore to the original location | Hashes and the security descriptor of every folder match; a file written after the backup is lost (the RPO window) |
 | [Ransomware](ransomware-report.md) | `scripts/dr-drill.sh ransomware` | 40 Finance files encrypted in place, an infected backup taken. The attacker, as admin of hq-bkp01, deletes the restore points and probes the repository | Clean point chosen by time, folder wiped and restored | Veeam's own deletion task refuses the immutable files. Root on the repository cannot rename or write them. All 40 hashes match, no encrypted file left |
-| [Failed DC](dc-report.md) | `scripts/dr-drill.sh dc` | hq-dc01 (all FSMO roles, DNS, DHCP) hard power-off, system disk detached | Disk image published by Veeam, written onto a new disk by the restore worker, moved to the VM, new VM-GenerationID | Generation ID event, new invocationID, post-backup objects replicated back (including one hq-dc01 wrote itself), no USN rollback, SYSVOL shared, dcdiag clean, DHCP failover Normal, member secure channel |
+| [Failed DC](dc-report.md) | `scripts/dr-drill.sh dc` | hq-dc01 (all FSMO roles, DNS, DHCP) hard power-off, system disk detached | Veeam publishes the disk image; the restore worker writes it onto a new disk; the disk is moved to the VM; first boot in DSRM, where the restore is marked, then a normal boot | Event 1109 and a new invocationID, RID pool invalidated (16654, unique SID for a new user), post-backup objects replicated back (including one hq-dc01 wrote itself), no USN rollback, SYSVOL shared, dcdiag clean, DHCP failover Normal, member secure channel |
 
 ## Running
 

@@ -1,11 +1,10 @@
 # Restore worker (issue #9): a Linux host that writes a Veeam backup's disk image onto a new
 # Proxmox disk, for a bare-metal style restore of a Proxmox VM backed up with Veeam Agent.
 # Veeam publishes the disks read-only over its vPower NFS, to this host's address only
-# (Publish-VBRBackupDisk -AllowedIps). Restoring a DC also marks its AD database as restored,
-# offline, in the image's registry (ADR-0005): NTFS and registry hive tools.
-- name: NFS client, NTFS driver, registry hive editor
+# (Publish-VBRBackupDisk -AllowedIps); this role only adds the NFS client.
+- name: NFS client
   ansible.builtin.apt:
-    name: [nfs-common, ntfs-3g, libhivex-bin, libwin-hivex-perl]
+    name: nfs-common
     install_recommends: false
     update_cache: true
     cache_valid_time: 3600

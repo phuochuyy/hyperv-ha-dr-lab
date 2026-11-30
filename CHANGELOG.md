@@ -23,7 +23,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 - DR drills (issue #9), `scripts/dr-drill.sh files|ransomware|dc|all`: each causes a real failure, recovers with Veeam, verifies against the state before the failure and measures RTO/RPO. Reports go to `docs/dr/`, and the README table is regenerated from them (`tests/dr/summary.py`):
   - deleted folder: file-level restore; hashes and NTFS security descriptors match;
   - ransomware with a compromised Veeam server: Veeam's deletion task refuses the immutable files, root on the repository cannot rename or write them, and the folder is restored from the last clean point;
-  - failed DC: power cut and disk lost; a non-authoritative restore through vPower NFS and a restore worker, with a new VM-GenerationID (ADR-0005)
+  - failed DC: power cut and disk lost; a non-authoritative restore through vPower NFS and a restore worker, completed in DSRM, where the AD database is flagged as restored (ADR-0005)
 - Role `restore_worker` (hq-san01): NFS client for Veeam-published disks, rpcbind masked
 - DR plan with RTO/RPO targets (`docs/dr/README.md`), ADR-0005
 

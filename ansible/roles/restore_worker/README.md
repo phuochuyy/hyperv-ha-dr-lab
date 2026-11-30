@@ -10,8 +10,7 @@ restored like a replacement server, as in the failed-DC drill:
 3. The worker writes the published image onto that disk.
 4. The Proxmox API moves the disk to the failed VM.
 
-The worker needs no Veeam credentials and the Veeam server needs no access to it. The host gets
-only an NFS client.
+The worker needs no Veeam credentials and the Veeam server needs no access to it.
 
 | Step | How |
 | --- | --- |

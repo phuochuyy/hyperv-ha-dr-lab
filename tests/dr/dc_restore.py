@@ -24,15 +24,18 @@ The restore, like a replacement server:
    (`Publish-VBRBackupDisk`).
 7. The worker writes the image onto the new disk and moves the GPT backup header to the disk's
    end.
-8. The worker **marks the AD database as restored**, offline, before the first boot. It sets
-   `NTDS\Parameters\Database restored from backup` = 1 in the image's SYSTEM hive (ntfs-3g,
-   hivexregedit). Supported restore tools set the same flag. When the DC starts, it:
+8. The API moves the disk to hq-dc01 as its system disk.
+9. First boot. Veeam's image of a DC boots into **Directory Services Restore Mode** (bcdedit
+   safeboot DsRepair), where AD DS does not run. From the console (the guest agent, as SYSTEM)
+   the restore is marked, as in Microsoft's non-authoritative restore procedure:
+   - `NTDS\Parameters\Database restored from backup` = 1;
+   - safeboot is removed, and the server reboots.
+   Until then the copy cannot replicate, so a failure up to here puts the original disk back.
+10. Normal boot. AD DS sees the flag, then:
    - resets its invocationID (other DCs then replicate everything written since P back to it);
    - discards its RID pool.
-   An image restore without the flag would be a USN rollback. Proxmox lets only root@pam change
-   `vmgenid`, the other way to signal a restore, and the lab's automation has no root (ADR-0005).
-9. The API moves the disk to hq-dc01 as its system disk.
-10. Boot.
+   Without the flag this would be a USN rollback. A new VM-GenerationID would also signal the
+   restore, but Proxmox lets only root@pam change `vmgenid` (ADR-0005).
 
 Verify:
 - the invocationID change is logged (event 1109), and the RID pool was invalidated (event 16654);
@@ -61,7 +64,7 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
 from drill import BKP, Drill, age_s, agent_backup, veeam  # noqa: E402
-from pve import api, wait_task  # noqa: E402
+from pve import agent_exec, api, wait_agent, wait_task  # noqa: E402
 from remote import Win, ssh_key, wait_port  # noqa: E402
 
 DC = {"name": "hq-dc01", "ip": "172.16.20.11", "vmid": 201}
@@ -76,7 +79,6 @@ NCS = ["DC=corp,DC=huylab,DC=internal", "CN=Configuration,DC=corp,DC=huylab,DC=i
 SLOT, SERIAL, SIZE_GB = "scsi9", "dr-restore", 40
 DEV = f"/dev/disk/by-id/scsi-SQEMU_QEMU_HARDDISK_{SERIAL}"  # udev names it after the serial (VPD page 0x80)
 MOUNT = "/mnt/veeam-publish"  # role restore_worker
-SYS_MOUNT = "/mnt/dr-system"  # the restored system volume, while the flag is set
 RTO_TARGET_S = 60 * 60
 
 # Replication state as seen by one DC (run on that DC: repadmin cannot bind to another DC over WinRM).
@@ -94,23 +96,22 @@ $dc = Get-ADDomainController -Identity '%NAME%' -Server localhost
 "sysvol=$(@(Get-SmbShare -Name SYSVOL, NETLOGON -ErrorAction SilentlyContinue).Count)"
 "ready=$((Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters).SysvolReady)"
 """
-# On the worker: mount the image's Windows volume and set the restored-database flag in the
-# current control set. hivexregedit --merge adds the value; hivexsh's setval would replace every
-# value of the key. A clean hive (equal sequence numbers) means Windows replays no log over it.
-MARK_RESTORED = r"""set -e
-dev=$(readlink -f %DEV%); partprobe "$dev"; udevadm settle
-part=$(lsblk -nrpo NAME,PARTTYPE "$dev" | awk 'tolower($2)=="ebd0a0a2-b9e5-4433-87c0-68b6b72699c7" {print $1}' | tail -1)
-mkdir -p %MNT%; ntfs-3g -o rw "$part" %MNT%
-trap 'umount %MNT%' EXIT
-h=%MNT%/Windows/System32/config/SYSTEM
-cs=$(printf 'ControlSet%03d' "$(hivexget "$h" '\Select' Current)")
-echo "set=$cs"
-echo "before=$(hivexget "$h" "\\$cs\\Services\\NTDS\\Parameters" | wc -l)"
-printf 'Windows Registry Editor Version 5.00\n\n[HKEY_LOCAL_MACHINE\\SYSTEM\\%s\\Services\\NTDS\\Parameters]\n"Database restored from backup"=dword:00000001\n' "$cs" > /run/ntds-restored.reg
-hivexregedit --merge --prefix 'HKEY_LOCAL_MACHINE\SYSTEM' "$h" /run/ntds-restored.reg
-echo "after=$(hivexget "$h" "\\$cs\\Services\\NTDS\\Parameters" | wc -l)"
-echo "flag=$(hivexget "$h" "\\$cs\\Services\\NTDS\\Parameters" 'Database restored from backup')"
-python3 -c 'import struct,sys; b=open(sys.argv[1],"rb").read(12); print("seq1=%d\nseq2=%d" % struct.unpack("<II", b[4:12]))' "$h"
+# Run in the restored DC through the guest agent (as SYSTEM): the console of a server in DSRM.
+DSRM_STATE = r"""
+"boot=$((Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('o'))"
+$l = bcdedit /enum '{current}' | Select-String '^safeboot\s+(\S+)'
+"safeboot=$(if ($l) { $l.Matches[0].Groups[1].Value })"
+"ntds=$((Get-Service NTDS).Status)"
+"""
+# Microsoft's non-authoritative restore: the restore marks the database, then the DC restarts
+# normally. On that start AD DS resets its invocationID and discards its RID pool.
+DSRM_MARK = r"""
+reg add 'HKLM\SYSTEM\CurrentControlSet\Services\NTDS\Parameters' /v 'Database restored from backup' /t REG_DWORD /d 1 /f | Out-Null
+bcdedit /deletevalue '{current}' safeboot | Out-Null
+"flag=$((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\NTDS\Parameters').'Database restored from backup')"
+$l = bcdedit /enum '{current}' | Select-String '^safeboot\s+(\S+)'
+"safeboot=$(if ($l) { $l.Matches[0].Groups[1].Value })"
+shutdown /r /t 5 /d p:4:1 /c 'DR drill: restore marked, leaving DSRM' | Out-Null
 """
 # A new user on the restored DC: its RID, the post-backup user's RID, and how many objects hold the new SID.
 RID_CHECK = r"""
@@ -141,6 +142,13 @@ def set_config(vmid: int, **opts: str) -> None:
     wait_task(r["data"], 300)
 
 
+def guest_ps(script: str) -> str:
+    rc, out = agent_exec(DC["vmid"], ["powershell.exe", "-NoProfile", "-Command", script], timeout=120)
+    if rc:
+        raise RuntimeError(f"guest agent: {out[-200:]}")
+    return out
+
+
 def worker(cmd: str, timeout: int = 300) -> tuple[int, str]:
     return ssh_key(WORKER["ip"], f"sudo bash -c {shlex.quote(cmd)}", timeout=timeout)
 
@@ -151,7 +159,7 @@ def rollback(old_disk: str, boot: str) -> None:
     for x in veeam(Win(BKP["name"], BKP["ip"]), "\"ids=$((Get-VBRPublishedBackupDiskSession).Id -join ',')\"").get("ids", "").split(","):
         if x:
             veeam(Win(BKP["name"], BKP["ip"]), f"Unpublish-VBRBackupDisk -Session (Get-VBRPublishedBackupDiskSession -Id '{x}') | Out-Null")
-    worker(f"umount {MOUNT} {SYS_MOUNT} 2>/dev/null; d=$(readlink -f {DEV}) && echo 1 > /sys/block/${{d##*/}}/device/delete; true")
+    worker(f"umount {MOUNT} 2>/dev/null; d=$(readlink -f {DEV}) && echo 1 > /sys/block/${{d##*/}}/device/delete; true")
     drill_vol = config(WORKER["vmid"]).get(SLOT, "").split(",")[0]
     if drill_vol:
         set_config(WORKER["vmid"], delete=SLOT)  # detached: the volume becomes unusedN
@@ -159,6 +167,8 @@ def rollback(old_disk: str, boot: str) -> None:
         if key:
             set_config(WORKER["vmid"], delete=key)  # deleting an unused entry destroys the volume
     vol = old_disk.split(",")[0]
+    if (api("GET", f"qemu/{DC['vmid']}/status/current").get("data") or {}).get("status") == "running":
+        wait_task(api("POST", f"qemu/{DC['vmid']}/status/stop", [])["data"])  # the restored copy never ran AD DS
     cfg = config(DC["vmid"])
     if cfg.get("scsi0", "").split(",")[0] != vol:
         if "scsi0" in cfg:
@@ -176,7 +186,7 @@ def rollback(old_disk: str, boot: str) -> None:
 def main(report_file: str) -> int:
     d = Drill("dc", "Failed domain controller (non-authoritative restore)",
               "hq-dc01 (every FSMO role, DNS, DHCP) loses power and its system disk. It is rebuilt from its Veeam Agent "
-              "backup onto a new disk through the restore worker, given a new VM-GenerationID, and rejoins the domain "
+              "backup onto a new disk through the restore worker, boots into DSRM where the restore is marked, and rejoins the domain "
               "non-authoritatively: br-dc01 replicates back everything written since the backup.")
     bkp = Win(BKP["name"], BKP["ip"], timeout=3600)
     partner, member = Win(PARTNER["name"], PARTNER["ip"]), Win(MEMBER["name"], MEMBER["ip"])
@@ -249,7 +259,7 @@ def main(report_file: str) -> int:
                          f"src={shlex.quote(flat)}; echo src_bytes=$(stat -c %s \"$src\"); "
                          f"dd if=\"$src\" of={DEV} bs=16M conv=sparse,fsync iflag=fullblock status=none; "
                          f"umount {MOUNT}; sfdisk --relocate gpt-bak-std {DEV} >/dev/null 2>&1; "
-                         f"partprobe {DEV} || true; echo parts=$(lsblk -nro FSTYPE {DEV} | grep -c .); "
+                         f"partprobe {DEV} || true; udevadm settle; echo parts=$(lsblk -nro FSTYPE {DEV} | grep -c .); "
                          f"sfdisk --verify {DEV} >/dev/null && echo gpt=ok", timeout=3600)
         copy_s = time.time() - t_copy
         out_kv = kv(out)
@@ -260,16 +270,6 @@ def main(report_file: str) -> int:
             raise RuntimeError("image written to the new disk, GPT valid")
         veeam(bkp, f"Unpublish-VBRBackupDisk -Session (Get-VBRPublishedBackupDiskSession -Id '{r.get('session')}') | Out-Null")
         d.event(f"image written in {copy_s:.0f} s, publication removed")
-        rc, out = worker(MARK_RESTORED.replace("%DEV%", DEV).replace("%MNT%", SYS_MOUNT))
-        flag = kv(out)
-        if not d.check(rc == 0 and flag.get("flag") == "1" and int(flag.get("after", 0)) == int(flag.get("before", -1)) + 1
-                       and flag.get("seq1") == flag.get("seq2"),
-                       "AD database marked as restored, offline, before the first boot (non-authoritative)",
-                       f"{flag.get('set')}/Services/NTDS/Parameters 'Database restored from backup' = {flag.get('flag')}; "
-                       f"{flag.get('before')} -> {flag.get('after')} values; hive clean (sequence {flag.get('seq1')}/{flag.get('seq2')})"
-                       + ("" if rc == 0 else f"; {out[-200:]}")):
-            raise RuntimeError("AD database marked as restored")
-        d.event("AD database marked as restored in the image's registry")
 
         # 8. Move the disk from the worker to hq-dc01. Proxmox moves a disk between VMs only while the
         # source VM is stopped or the disk is detached (unusedN): the guest lets go of the device, the
@@ -288,15 +288,38 @@ def main(report_file: str) -> int:
                        "new disk attached to hq-dc01 as its system disk",
                        f"scsi0 {new_vol} with the original drive options, boot {new_cfg.get('boot')}"):
             raise RuntimeError("new disk attached to hq-dc01")
+
+        # 10. First boot: Directory Services Restore Mode. AD DS does not run there, so the copy
+        # cannot replicate yet and rolling back is still safe. The console (here the guest agent,
+        # as SYSTEM) marks the restore and takes the DC out of DSRM.
+        d.event("hq-dc01 boots from the restored disk")
+        wait_task(api("POST", f"qemu/{DC['vmid']}/status/start", [])["data"])
+        wait_agent(DC["name"], DC["vmid"], 1800)
+        st = kv(guest_ps(DSRM_STATE))
+        if not d.check(st.get("safeboot") == "DsRepair" and st.get("ntds") == "Stopped",
+                       "the restored DC boots into DSRM: AD DS cannot start before the restore is marked",
+                       f"bcdedit safeboot = {st.get('safeboot') or 'none'}, NTDS {st.get('ntds')}"):
+            raise RuntimeError("restored DC not in DSRM")
+        d.event("hq-dc01 in DSRM: restore marked, safeboot removed, reboot")
+        mk = kv(guest_ps(DSRM_MARK))
+        if not d.check(mk.get("flag") == "1" and not mk.get("safeboot"),
+                       "non-authoritative restore marked in DSRM ('Database restored from backup' = 1), normal boot next",
+                       f"flag {mk.get('flag')}, safeboot {mk.get('safeboot') or 'removed'}"):
+            raise RuntimeError("restore not marked")
     except Exception:
         rollback(old_disk, boot)
         raise
 
-    # 9-10. Boot and wait until the DC is healthy.
-    d.event("hq-dc01 boots from the restored disk")
-    wait_task(api("POST", f"qemu/{DC['vmid']}/status/start", [])["data"])
+    # 11. Normal boot: AD DS starts, sees the flag, and rejoins the domain.
+    for _ in range(120):
+        try:
+            if kv(guest_ps(DSRM_STATE)).get("boot") not in ("", st.get("boot")):
+                break
+        except Exception:  # the agent is gone while the VM reboots
+            pass
+        time.sleep(5)
     wait_port(DC["ip"], 5986, 1800)
-    d.event("hq-dc01 answers WinRM")
+    d.event("hq-dc01 rebooted normally and answers WinRM")
     dc = Win(DC["name"], DC["ip"], timeout=600)
     h, repl_a, repl_b, diag = {}, {}, {}, ""
     while time.time() - t_fail < RTO_TARGET_S:

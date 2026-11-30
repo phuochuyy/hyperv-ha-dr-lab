@@ -24,14 +24,23 @@ An image-level restore of a DC is safe only if the DC knows it was restored. Oth
 its old invocationID and update sequence numbers. Partners then ignore its new changes, which is
 a **USN rollback**, and the DC is quarantined (event 2095).
 
-Windows Server 2012 and later solve this with the **VM-GenerationID**. The DC stores the ID it
-last saw. If the ID differs at boot, it:
+A DC learns that it was restored in one of two ways. Either way, at boot it resets its
+invocationID and discards its RID pool:
 
-- resets its invocationID;
-- discards its RID pool;
-- does a non-authoritative SYSVOL sync.
+- **The VM-GenerationID changes** (Windows Server 2012 and later). The DC compares the ID with
+  the one it stored. Proxmox exposes it as `vmgenid`, but **only root@pam may change it**: the
+  API refuses an API token with `only root can set 'vmgenid' config`.
+- **The database is flagged as restored.** In Microsoft's non-authoritative restore, the DC is
+  in Directory Services Restore Mode (DSRM), where AD DS does not run. The restore sets
+  `HKLM\SYSTEM\CurrentControlSet\Services\NTDS\Parameters\Database restored from backup` = 1,
+  and the DC restarts normally. The DC then logs event 1109 (new invocationID) and 16654 (RID
+  pool invalidated), and clears the flag.
 
-Proxmox exposes the ID as `vmgenid`.
+Found in the drill: **Veeam's image of a DC boots into DSRM.** The boot configuration of the
+published disk carries `safeboot DsRepair`, while the live DC's does not. A restored copy
+therefore cannot start AD DS until someone completes the restore. The first attempt flagged the
+database offline in the image's registry (ntfs-3g and hivexregedit, as virt-v2v does), and the
+DC booted into DSRM all the same. Only the DSRM step was missing.
 
 ## Decision
 
@@ -43,16 +52,23 @@ Proxmox exposes the ID as `vmgenid`.
      disk's end.
   4. The disk is unplugged and reassigned to hq-dc01 as `scsi0`, with the drive options the
      companion repo's Terraform uses.
-- **A new `vmgenid` on every restore of a DC.** It turns the image restore into a
-  non-authoritative restore. The drill proves it:
-  - the Generation ID event is logged;
-  - the invocationID changes;
+- **The restore is completed in DSRM, Microsoft's procedure, from the console.** The console is
+  the Proxmox guest agent, running as SYSTEM, so no DSRM password has to leave the secrets file.
+  The drill:
+  1. checks that the first boot is in DSRM and that NTDS is stopped;
+  2. sets `Database restored from backup` = 1;
+  3. removes safeboot and reboots.
+  This makes the image restore non-authoritative without giving the automation root on the
+  hypervisor.
+- The drill proves the restore was non-authoritative:
+  - event 1109 is logged and the invocationID changes;
+  - event 16654 is logged, and a new user gets a SID that no other object holds;
   - an object that hq-dc01 itself wrote after the backup comes back to it from br-dc01;
   - there is no event 2095.
-- **The failed disk is kept** (as `unused0`) until every check has passed. If the drill fails
-  before the restored disk boots, the original disk is put back automatically. After that boot,
-  starting the old disk would create a second copy of the same DC, so recovery from that point
-  is manual.
+- **The failed disk is kept** (as `unused0`) until every check has passed. In DSRM the copy
+  cannot replicate. If the drill fails before the restored DC leaves DSRM, the original disk is
+  put back automatically. After the normal boot, starting the old disk would create a second copy
+  of the same DC, so recovery from that point is manual.
 - **Authoritative restore is out of scope.** That is restoring deleted objects over the partner's
   version. In this domain it would be done with the AD Recycle Bin, or `ntdsutil` in DSRM after
   this restore.
@@ -65,7 +81,10 @@ Proxmox exposes the ID as `vmgenid`.
 - **RTO:** the restore copies the whole disk image; the drill measures this step separately.
   Veeam's Instant Recovery would start sooner, but on the wrong platform.
 - **Terraform:** the restored disk is a new volume (`vm-201-disk-N`) in the slot Terraform
-  manages, and the generation ID changes. The companion repo's plan shows no change, because it
-  does not manage `vmgenid`.
+  manages, with the same size and options.
+- **With root on the hypervisor**, an operator could also set a new `vmgenid`
+  (`qm set 201 --vmgenid 1`). It protects against the same rollback, so the two mechanisms do
+  not conflict. The lab's automation deliberately runs without root.
+- **RTO** includes one extra boot, the DSRM one.
 - **Credentials:** the worker needs no Veeam credentials, and Veeam needs no access to Proxmox.
   The Proxmox API token used by the lab automation does the disk moves.
