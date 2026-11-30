@@ -5,9 +5,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ## [Unreleased]
 
-## [1.0.0] - 2026-11-30
+## [1.0.0] - 2026-12-01
 
-First release. Release check `scripts/test-all.sh`: 8 suites, 0 failed, 73 min (log attached to the release).
+First release. Release check `scripts/test-all.sh`: 8 suites, 0 failed, 83 min (log attached to the release).
 
 ### Added
 

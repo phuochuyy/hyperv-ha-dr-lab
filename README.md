@@ -55,9 +55,9 @@ table is regenerated from the reports. The targets, the method and the limits ar
 
 | Drill | Result | RTO measured (target) | RPO measured (target) | Run |
 | --- | --- | --- | --- | --- |
-| [Deleted files on a share](docs/dr/files-report.md) | ✅ 8/8 | 55 s (15 min) | 4 min 16 s (24 h) | 2026-11-30 |
-| [Ransomware on a share, Veeam server compromised](docs/dr/ransomware-report.md) | ✅ 13/13 | 67 s (1 h) | 4 min 15 s (24 h) | 2026-11-30 |
-| [Failed domain controller (non-authoritative restore)](docs/dr/dc-report.md) | ✅ 21/21 | 4 min 42 s (1 h) | 4 min 17 s (AD data 0, image 24 h) | 2026-11-30 |
+| [Deleted files on a share](docs/dr/files-report.md) | ✅ 8/8 | 54 s (15 min) | 4 min 15 s (24 h) | 2026-12-01 |
+| [Ransomware on a share, Veeam server compromised](docs/dr/ransomware-report.md) | ✅ 13/13 | 66 s (1 h) | 4 min 13 s (24 h) | 2026-12-01 |
+| [Failed domain controller (non-authoritative restore)](docs/dr/dc-report.md) | ✅ 21/21 | 4 min 45 s (1 h) | 4 min 18 s (AD data 0, image 24 h) | 2026-12-01 |
 
 <!-- dr-table:end -->
 
@@ -90,7 +90,7 @@ Prerequisites:
 scripts/tf.sh init && scripts/tf.sh apply            # nodes, hq-san01, hq-bkp01, hq-bkr01
 scripts/lab-profile.sh backup                        # or `cluster` until the backup step
 for p in nodes storage cluster workloads backup; do scripts/ansible.sh "playbooks/$p.yml"; done
-scripts/test-all.sh 2>&1 | tee test-all.log          # the proof, about 75 min
+scripts/test-all.sh 2>&1 | tee test-all.log          # the proof, about 85 min
 ```
 
 ## Repository layout
