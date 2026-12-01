@@ -3,3 +3,6 @@ exclude_paths:
   - collections/
   - build/
   - .ansible/
+  # terraform init clones the companion repo (pve-vm module source) into .terraform/, playbooks
+  # included; whenever .terraform exists locally, ansible-lint would lint those too.
+  - "**/.terraform/**"

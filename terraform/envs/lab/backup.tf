@@ -9,7 +9,7 @@
 # Desktop Experience. 6 GB is below Veeam 13's documented 16 GB minimum: a lab deviation sized
 # for five workloads and one concurrent job (docs/architecture.md, "RAM budget").
 module "veeam_server" {
-  source = "git::https://github.com/phuochuyy/enterprise-ad-network-lab.git//terraform/modules/pve-vm?ref=modules/pve-vm/v1.1.1"
+  source = "git::https://github.com/phuochuyy/enterprise-ad-network-lab.git//terraform/modules/pve-vm?ref=modules/pve-vm/v1.2.0"
 
   name           = "hq-bkp01"
   vm_id          = 321
@@ -19,6 +19,7 @@ module "veeam_server" {
   os_type        = "win11"
   cpu_cores      = 4
   memory_mb      = 6144
+  memory_min_mb  = 5120 # ballooning floor: Veeam commits ~6 GB during jobs (companion ADR-0006)
   disks          = [{ interface = "scsi0", size_gb = 80 }]
   tags           = ["site-hq", "backup"]
 
@@ -40,7 +41,7 @@ module "veeam_server" {
 # hq-bkr01: Veeam hardened repository. Ubuntu with the backups on a separate XFS (reflink) disk;
 # single-use credentials, no other role on the host.
 module "hardened_repo" {
-  source = "git::https://github.com/phuochuyy/enterprise-ad-network-lab.git//terraform/modules/pve-vm?ref=modules/pve-vm/v1.1.1"
+  source = "git::https://github.com/phuochuyy/enterprise-ad-network-lab.git//terraform/modules/pve-vm?ref=modules/pve-vm/v1.2.0"
 
   name           = "hq-bkr01"
   vm_id          = 322
@@ -51,6 +52,7 @@ module "hardened_repo" {
   bios           = "seabios"
   cpu_cores      = 2
   memory_mb      = 1536
+  memory_min_mb  = 1024 # ballooning floor: transport service only
   disks = [
     { interface = "scsi0", size_gb = 16 },
     { interface = "scsi1", size_gb = 120 }, # XFS, reflink: the backup files

@@ -18,7 +18,7 @@ locals {
 }
 
 module "hyperv_node" {
-  source   = "git::https://github.com/phuochuyy/enterprise-ad-network-lab.git//terraform/modules/pve-vm?ref=modules/pve-vm/v1.1.1"
+  source   = "git::https://github.com/phuochuyy/enterprise-ad-network-lab.git//terraform/modules/pve-vm?ref=modules/pve-vm/v1.2.0"
   for_each = local.hyperv_nodes
 
   name           = each.key
