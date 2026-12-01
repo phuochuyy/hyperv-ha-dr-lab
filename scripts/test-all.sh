@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # The release check: every lab test and DR drill, in dependency order, each regenerating its
 # report. Switches the RAM profile per phase (scripts/lab-profile.sh):
-#   cluster - storage path failover, cluster validation report, cluster failover (hard node power-off)
+#   cluster - storage path failover, cluster validation report, cluster failover (hard node power-off),
+#             CAU rehearsal (each node drained and rebooted under ping and HTTP probes)
 #   backup  - hardened repository probes, restore test (full VM and file-level restore)
 #   dr      - the three DR drills (deleted files, ransomware, failed DC)
-# Takes about 85 min and is disruptive: a node is powered off, hq-app01 is replaced by its restore,
+# Takes about 100 min and is disruptive: a node is powered off, hq-app01 is replaced by its restore,
 # hq-dc01 by its own. Exit code: number of failed suites (the memory guardrail counts as one).
 #
 # Host memory is recorded for the whole run (companion repo's lab-mem.py watch, ADR-0006) and
@@ -18,8 +19,8 @@ ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 LAB_MEM="${LAB_MEM:-$(dirname "${ROOT}")/enterprise-ad-network-lab/scripts/host/lab-mem.py}"
 STATE_DIR="${XDG_STATE_HOME:-${HOME}/.local/state}/lab"
 PHASES=(
-  "cluster:storage-path-test cluster-report cluster-failover-test"
-  "backup:backup-hardening-test backup-restore-test"
+  "cluster:storage-path-test.sh|cluster-report.sh|cluster-failover-test.sh|cau-run.sh --force-drain"
+  "backup:backup-hardening-test.sh|backup-restore-test.sh"
   "dr:dr-drill.sh files|dr-drill.sh ransomware|dr-drill.sh dc"
 )
 failed=0
@@ -59,17 +60,11 @@ for phase in "${PHASES[@]}"; do
     failed=$((failed + 1))
     continue
   }
-  if [[ "${profile}" == dr ]]; then
-    IFS='|' read -ra cmds <<<"${phase#*:}"
-    for c in "${cmds[@]}"; do
-      read -ra argv <<<"${c}"
-      run "${c}" "${ROOT}/scripts/${argv[0]}" "${argv[@]:1}"
-    done
-  else
-    for s in ${phase#*:}; do
-      run "${s}" "${ROOT}/scripts/${s}.sh"
-    done
-  fi
+  IFS='|' read -ra cmds <<<"${phase#*:}"
+  for c in "${cmds[@]}"; do
+    read -ra argv <<<"${c}"
+    run "${c%.sh}" "${ROOT}/scripts/${argv[0]}" "${argv[@]:1}"
+  done
 done
 kill -INT "${watch_pid}" && wait "${watch_pid}"
 if "${LAB_MEM}" report "${mem_log}" --title "Host memory during the release check" \

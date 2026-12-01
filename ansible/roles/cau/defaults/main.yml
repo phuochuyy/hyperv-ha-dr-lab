@@ -1,0 +1,12 @@
+# Cluster-Aware Updating (issue #24): the cluster patches itself, one node at a time, draining
+# its guests by live migration first. Self-updating mode: a CAU clustered role on hq-hvc01 owns
+# the run - no coordinator outside the cluster (hq-bkp01 is WORKGROUP by design, ADR-0004, and
+# must not hold domain credentials).
+cau_vco: HQ-HVC01-CAU # virtual computer object of the CAU role, prestaged in ad_ou
+cau_dir: C:\ProgramData\CAU
+# Schedule: the third Tuesday of the month - a week after Patch Tuesday, after the standalone
+# servers' ring pipeline (enterprise-ad-network-lab #34) has taken the same updates first.
+cau_schedule: { days: Tuesday, weeks: 3 }
+cau_max_failed_nodes: 0 # one failed node stops the run: never patch the second while the first is sick
+cau_max_retries_per_node: 2
+cau_stop_after: "04:00:00" # a run still going after 4 h is cancelled

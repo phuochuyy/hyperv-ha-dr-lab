@@ -1,0 +1,17 @@
+# Cluster-Aware Updating (issue #24): the CAU clustered role on hq-hvc01 with its schedule and
+# health gates, and the health page on the guests that the CAU run test watches.
+# Run: scripts/ansible.sh playbooks/cau.yml        Patch now, measured: scripts/cau-run.sh
+- name: Health page on the clustered guests
+  hosts: hv_guests
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Guest role (integration daemons, health page)
+      ansible.builtin.include_role:
+        name: hv_guest
+
+- name: CAU on the cluster
+  hosts: hyperv_nodes
+  gather_facts: false
+  roles:
+    - cau

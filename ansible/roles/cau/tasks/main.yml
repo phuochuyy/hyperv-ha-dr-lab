@@ -1,0 +1,126 @@
+# Cluster-Aware Updating in self-updating mode (issue #24, README "Patching the cluster").
+# Runs on the Hyper-V nodes; the AD part is delegated to the forest root DC.
+- name: CAU clustered role support on every node (Failover Clustering Automation Server)
+  ansible.windows.win_feature:
+    name: RSAT-Clustering-AutomationServer
+
+# The CAU role, running on one node, drives the other through PowerShell remoting: WinRM over
+# HTTP 5985 with Kerberos (message-encrypted - unencrypted WinRM stays off). The templates only
+# open 5986 (HTTPS) to the admin host; measured: 5985 between the nodes was closed. Opened here
+# for the cluster nodes' own addresses only, on the Domain profile.
+- name: WinRM between the cluster nodes, for CAU
+  ansible.windows.win_powershell:
+    parameters:
+      Name: CAU - WinRM HTTP from the cluster nodes
+      Peers: "{{ groups['hyperv_nodes'] | map('extract', hostvars, 'ansible_host') | join(',') }}"
+    script: |
+      param([string]$Name, [string]$Peers)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $want = $Peers -split ','
+      $rule = Get-NetFirewallRule -DisplayName $Name -ErrorAction SilentlyContinue
+      if (-not $rule) {
+          New-NetFirewallRule -DisplayName $Name -Direction Inbound -Protocol TCP -LocalPort 5985 -Action Allow `
+              -Profile Domain -RemoteAddress $want -Description 'Cluster-Aware Updating drives each node over WinRM/Kerberos (issue 24)' | Out-Null
+          $Ansible.Changed = $true
+      } elseif (Compare-Object @($want) @(($rule | Get-NetFirewallAddressFilter).RemoteAddress)) {
+          $rule | Set-NetFirewallRule -RemoteAddress $want
+          $Ansible.Changed = $true
+      }
+
+- name: Gate scripts directory
+  ansible.windows.win_file:
+    path: "{{ cau_dir }}"
+    state: directory
+
+- name: Health gate scripts on every node (same path on each, CAU runs them locally)
+  ansible.windows.win_copy:
+    src: "{{ item }}"
+    dest: "{{ cau_dir }}\\{{ item }}"
+  loop: [cau-pre-update.ps1, cau-post-update.ps1]
+
+# The CAU role needs a computer object. Prestaged and handed to the cluster name object, the way
+# a locked-down AD does it: the CNO gets no right to create computers in the OU.
+- name: CAU virtual computer object prestaged, owned by the cluster name object
+  ansible.windows.win_powershell:
+    parameters:
+      Name: "{{ cau_vco }}"
+      Path: "{{ ad_ou }},{{ ad_domain_dn }}"
+      Cno: "{{ cluster_name }}"
+    script: |
+      param([string]$Name, [string]$Path, [string]$Cno)
+      $ErrorActionPreference = 'Stop'
+      Import-Module ActiveDirectory
+      $Ansible.Changed = $false
+      $vco = Get-ADComputer -Filter "Name -eq '$Name'"
+      if (-not $vco) {
+          New-ADComputer -Name $Name -SamAccountName "$Name`$" -Path $Path -Enabled $false `
+              -Description "CAU clustered role of $Cno (prestaged, issue #24)"
+          $vco = Get-ADComputer -Identity $Name
+          $Ansible.Changed = $true
+      }
+      $cnoSid = (Get-ADComputer -Identity $Cno).SID
+      $acl = Get-Acl "AD:$($vco.DistinguishedName)"
+      $has = $acl.Access | Where-Object {
+          $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]) -eq $cnoSid -and
+          $_.ActiveDirectoryRights -match 'GenericAll' }
+      if (-not $has) {
+          $acl.AddAccessRule((New-Object DirectoryServices.ActiveDirectoryAccessRule($cnoSid, 'GenericAll', 'Allow')))
+          Set-Acl -Path "AD:$($vco.DistinguishedName)" -AclObject $acl
+          $Ansible.Changed = $true
+      }
+  delegate_to: "{{ groups['domain_controllers'][0] }}" # local AD calls on the DC: no double hop, no become
+  run_once: true
+
+# Cluster cmdlets that reach AD (the VCO) need credentials on the node: become (double hop).
+- name: CAU clustered role with the schedule, the gates and the failure policy
+  ansible.windows.win_powershell:
+    parameters:
+      Cluster: "{{ cluster_name }}"
+      Vco: "{{ cau_vco }}"
+      Dir: "{{ cau_dir }}"
+      Days: "{{ cau_schedule.days }}"
+      Weeks: "{{ cau_schedule.weeks }}"
+      MaxFailed: "{{ cau_max_failed_nodes }}"
+      Retries: "{{ cau_max_retries_per_node }}"
+      StopAfter: "{{ cau_stop_after }}"
+    script: |
+      param([string]$Cluster, [string]$Vco, [string]$Dir, [string]$Days, [int]$Weeks, [int]$MaxFailed,
+            [int]$Retries, [string]$StopAfter)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $want = @{
+          DaysOfWeek            = $Days
+          WeeksOfMonth          = @($Weeks)
+          MaxFailedNodes        = $MaxFailed
+          MaxRetriesPerNode     = $Retries
+          StopAfter             = [TimeSpan]::Parse($StopAfter)
+          PreUpdateScript       = "$Dir\cau-pre-update.ps1"
+          PostUpdateScript      = "$Dir\cau-post-update.ps1"
+          RequireAllNodesOnline = $true
+          EnableFirewallRules   = $true
+          CauPluginName         = 'Microsoft.WindowsUpdatePlugin'
+      }
+      $role = Get-CauClusterRole -ClusterName $Cluster -ErrorAction SilentlyContinue
+      if (-not $role) {
+          Add-CauClusterRole -ClusterName $Cluster -VirtualComputerObjectName $Vco @want -Force
+          $Ansible.Changed = $true
+      } else {
+          # Get-CauClusterRole returns Name/Value pairs; compare the settings this role owns.
+          $cur = @{}; $role | ForEach-Object { $cur[$_.Name] = $_.Value }
+          $drift = @(
+              if ("$($cur.PreUpdateScript)" -ne $want.PreUpdateScript) { 'PreUpdateScript' }
+              if ("$($cur.PostUpdateScript)" -ne $want.PostUpdateScript) { 'PostUpdateScript' }
+              if ([int]"$($cur.MaxFailedNodes)" -ne $MaxFailed) { 'MaxFailedNodes' }
+              if ([int]"$($cur.MaxRetriesPerNode)" -ne $Retries) { 'MaxRetriesPerNode' }
+              if ("$($cur.DaysOfWeek)" -notmatch $Days) { 'DaysOfWeek' }
+          )
+          if ($drift) {
+              Set-CauClusterRole -ClusterName $Cluster @want -Force
+              $Ansible.Changed = $true
+          }
+      }
+      $state = (Get-ClusterGroup -Name "$Cluster-CAU*" -ErrorAction SilentlyContinue | Select-Object -First 1).State
+      @{ role_group_state = "$state" }
+  run_once: true
+  become: true

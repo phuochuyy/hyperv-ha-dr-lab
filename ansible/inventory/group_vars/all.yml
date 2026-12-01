@@ -27,6 +27,11 @@ iscsi_initiator_iqn_prefix: "iqn.1991-05.com.microsoft:"
 # 00:15:5D range so cloud-init's netplan can match them. Memory is Hyper-V Dynamic Memory:
 # memory_mb at boot, between memory_min_mb and memory_max_mb after (hv_balloon in the Ubuntu
 # kernel), so a node only holds what its guests use (companion ADR-0006, issue #23).
+# memory_min_mb 512, not 256: with both guests on one node during a CAU drain (#24), Dynamic
+# Memory squeezed hq-app01 towards 256 MB, the guest ran out of memory and its HTTP service
+# stalled for 35 s while ping still answered (docs/cau/run-report.md history). The Linux balloon
+# driver reports less demand than the guest needs (page cache is not counted), so the floor must
+# hold the working set on its own. The nodes keep > 1.4 GB free with both guests at 512.
 guest_image:
   url: https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
   checksum: sha256:04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94
@@ -34,5 +39,5 @@ guest_image:
   vhdx: noble-server-cloudimg-amd64-10g.vhdx
 guest_image_server: "http://172.16.20.41:8080" # hq-san01, VLAN 20 only
 cluster_guests:
-  - { name: hq-app01, ip: 172.16.20.71, mac: "00:15:5D:03:71:01", preferred: hq-hv01, memory_mb: 512, memory_min_mb: 256, memory_max_mb: 1024 }
-  - { name: hq-app02, ip: 172.16.20.72, mac: "00:15:5D:03:72:01", preferred: hq-hv02, memory_mb: 512, memory_min_mb: 256, memory_max_mb: 1024 }
+  - { name: hq-app01, ip: 172.16.20.71, mac: "00:15:5D:03:71:01", preferred: hq-hv01, memory_mb: 512, memory_min_mb: 512, memory_max_mb: 1024 }
+  - { name: hq-app02, ip: 172.16.20.72, mac: "00:15:5D:03:72:01", preferred: hq-hv02, memory_mb: 512, memory_min_mb: 512, memory_max_mb: 1024 }
