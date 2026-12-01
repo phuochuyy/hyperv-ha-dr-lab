@@ -14,6 +14,8 @@
 
 Usage: run.py <report.md> [--analyse-only]        (scripts/cau-run.sh)
        --analyse-only: report on the last run (CAU report, probe logs left on hq-san01), run nothing
+       --force-drain: drain and reboot every node even without updates (rehearsal of the
+                      availability path, Invoke-CauRun -ForcePauseDrainAndReboot)
 """
 import datetime
 import json
@@ -36,6 +38,9 @@ PROBE = "172.16.20.41"  # hq-san01
 PORT = 8080  # hv_guest_health_port
 STOP = "/tmp/cau-probe.stop"
 RUN_LIMIT = 4 * 3600
+# Rehearsal: how long a node stays drained before its reboot - what the patch run measured for
+# the install (hq-hv01 4 min 27 s, hq-hv02 4 min 34 s), so both guests share one node as long.
+DRAIN_HOLD = 270
 MAX_HTTP_GAP = 10.0  # s without a successful HTTP check: a live migration pauses a guest briefly
 
 # Probe loop on hq-san01: "<epoch> <ping 0|1> <http 0|1> <body>" every 0.5 s.
@@ -117,7 +122,71 @@ def analyse(log: str) -> dict:
             "http_failed": sum(1 for r in rows if not r[2]), "http_gap": longest_gap(https), "boot_ids": boots}
 
 
-def main(report_file: str, analyse_only: bool = False) -> int:
+def cau_report(record) -> dict:
+    """The last Updating Run from CAU's own report. A node that was not drained means nothing was
+    measured for it (CAU skips a node with no applicable update)."""
+    rep = json.loads(become_ps(
+        f"$r = Get-CauReport -ClusterName {CLUSTER} -Last -Detailed\n"
+        "@{ status = \"$($r.ClusterResult.Status)\"; start = \"$($r.ClusterResult.StartTimestamp)\";\n"
+        "   duration = \"$($r.ClusterResult.RunDuration)\"; nodes = @($r.ClusterResult.NodeResults | ForEach-Object {\n"
+        "   @{ node = \"$($_.Node)\"; status = \"$($_.Status)\"; ok = $_.NumberOfSucceededUpdates; failed = $_.NumberOfFailedUpdates;\n"
+        "      before = ($_.OSBuildBeforeUpdate -replace ';UBR:', '.' -replace '^(\\d+)\\.\\d+\\.', '$1.');\n"
+        "      after = ($_.OSBuildAfterUpdate -replace ';UBR:', '.' -replace '^(\\d+)\\.\\d+\\.', '$1.');\n"
+        "      suspended = \"$($_.NodeSuspendedDuration)\"; boot = \"$($_.NodeRebootResult.BootType)\";\n"
+        "      updates = @($_.InstallResults | ForEach-Object { \"$($_.UpdateTitle) [$($_.UpdateResultCode)]\" }) } }) } |\n"
+        "ConvertTo-Json -Depth 5 -Compress"))
+    record(rep["status"] == "Succeeded", "cau", "Updating Run result",
+           f"{rep['status']}, started {rep['start']} UTC, took {rep['duration'].split('.')[0]}")
+    for n in NODES:
+        nr = next((x for x in rep["nodes"] if x["node"].lower() == n), None)
+        if not nr:
+            record(False, n, "node in the CAU report", "missing")
+            continue
+        drained = nr["suspended"] not in ("", "00:00:00") and not nr["suspended"].startswith("00:00:00")
+        record(nr["status"] == "Succeeded" and not nr["failed"] and drained, n,
+               f"patched: {nr['ok']} update(s), {nr['failed']} failed" + ("" if drained else " - NOT drained: nothing measured"),
+               f"build {nr['before']} -> {nr['after']}; suspended (drained) {nr['suspended'].split('.')[0]}; {nr['boot']}")
+    return rep
+
+
+class _Done(Exception):
+    """The rehearsal's drain cycles are over: stop the probes, go on with the checks."""
+
+
+def drain_cycle(node: str) -> dict:
+    """What CAU does to a node, without an update to install: pre gate, drain (live-migrate its
+    guests away), stay drained for DRAIN_HOLD (the install), reboot, resume with immediate
+    failback, post gate. CAU itself skips a node that
+    has nothing to install - even with -ForcePauseDrainAndReboot (measured: suspended 0, NoReboot)."""
+    other = next(n for n in NODES if n != node)
+    me, peer = Win(node, NODES[node], timeout=900), Win(other, NODES[other], timeout=900)
+    me.ps("& C:\\ProgramData\\CAU\\cau-pre-update.ps1")
+    t0 = time.time()
+    peer.ps(f"Suspend-ClusterNode -Name {node} -Drain -Wait | Out-Null; "
+            f"if (@(Get-ClusterGroup | Where-Object {{ $_.GroupType -eq 'VirtualMachine' -and $_.OwnerNode.Name -eq '{node}' }})) "
+            f"{{ throw 'guests still on {node}' }}")
+    drained = time.time() - t0
+    time.sleep(DRAIN_HOLD)  # the install time of a patch run: both guests on the peer meanwhile
+    boot = me.ps("(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('o')")
+    me.ps("shutdown.exe /r /t 3 /d p:2:17 /c 'CAU rehearsal: drained node reboot (issue 24)'")
+    while True:
+        time.sleep(15)
+        try:
+            if Win(node, NODES[node]).ps("(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('o')") != boot:
+                break
+        except Exception:  # noqa: BLE001 - rebooting
+            pass
+        if time.time() - t0 > 1800:
+            raise RuntimeError(f"{node} did not come back")
+    while peer.ps(f"(Get-ClusterNode -Name {node}).State") not in ("Paused", "Up"):
+        time.sleep(10)
+    rebooted = time.time() - t0
+    peer.ps(f"Resume-ClusterNode -Name {node} -Failback Immediate | Out-Null")
+    Win(node, NODES[node], timeout=900).ps("& C:\\ProgramData\\CAU\\cau-post-update.ps1")
+    return {"drain": drained, "back": rebooted, "total": time.time() - t0}
+
+
+def main(report_file: str, analyse_only: bool = False, force_drain: bool = False) -> int:
     rows, failures = [], 0
     started = time.time()
 
@@ -147,6 +216,13 @@ def main(report_file: str, analyse_only: bool = False) -> int:
         print("--- CAU run (self-updating role, now)", flush=True)
         t0 = time.time()
         try:
+            if force_drain:
+                for n in NODES:
+                    c = drain_cycle(n)
+                    record(True, n, "drained, rebooted, resumed with failback; gates OK",
+                           f"drain {c['drain']:.0f} s, held {DRAIN_HOLD} s, back in the cluster after {c['back']:.0f} s, "
+                           f"cycle {c['total'] / 60:.1f} min")
+                raise _Done
             # Triggered by the operator playbook (become: credentials for the node validation).
             trig = subprocess.run([os.path.join(ROOT, "scripts", "ansible.sh"), "playbooks/cau-run.yml"],
                                   capture_output=True, text=True, timeout=900)
@@ -167,30 +243,24 @@ def main(report_file: str, analyse_only: bool = False) -> int:
                 seen_running |= st.startswith("running")
                 if st == "done" and (seen_running or time.time() - t0 > 600):
                     break
+        except _Done:
+            pass
         finally:
             ssh_key(PROBE, f"touch {STOP}")
             time.sleep(3)
 
     print("--- after", flush=True)
-    rep = json.loads(become_ps(
-        f"$r = Get-CauReport -ClusterName {CLUSTER} -Last -Detailed\n"
-        "@{ status = \"$($r.ClusterResult.Status)\"; start = \"$($r.ClusterResult.StartTimestamp)\";\n"
-        "   duration = \"$($r.ClusterResult.RunDuration)\"; nodes = @($r.ClusterResult.NodeResults | ForEach-Object {\n"
-        "   @{ node = \"$($_.Node)\"; status = \"$($_.Status)\"; ok = $_.NumberOfSucceededUpdates; failed = $_.NumberOfFailedUpdates;\n"
-        "      before = ($_.OSBuildBeforeUpdate -replace ';UBR:', '.' -replace '^(\\d+)\\.\\d+\\.', '$1.');\n"
-        "      after = ($_.OSBuildAfterUpdate -replace ';UBR:', '.' -replace '^(\\d+)\\.\\d+\\.', '$1.');\n"
-        "      suspended = \"$($_.NodeSuspendedDuration)\"; boot = \"$($_.NodeRebootResult.BootType)\";\n"
-        "      updates = @($_.InstallResults | ForEach-Object { \"$($_.UpdateTitle) [$($_.UpdateResultCode)]\" }) } }) } |\n"
-        "ConvertTo-Json -Depth 5 -Compress"))
-    record(rep["status"] == "Succeeded", "cau", "Updating Run result",
-           f"{rep['status']}, started {rep['start']} UTC, took {rep['duration'].split('.')[0]}")
-    for n in NODES:
-        nr = next((x for x in rep["nodes"] if x["node"].lower() == n), None)
-        if not nr:
-            record(False, n, "node in the CAU report", "missing")
-            continue
-        record(nr["status"] == "Succeeded" and not nr["failed"], n, f"patched: {nr['ok']} update(s), {nr['failed']} failed",
-               f"build {nr['before']} -> {nr['after']}; suspended (drained) {nr['suspended'].split('.')[0]}; {nr['boot']}")
+    rep = {"nodes": []}
+    if not force_drain:
+        rep = cau_report(record)
+        if not analyse_only:
+            # -ForceSelfUpdate replaced the role's monthly trigger with RunOnce (measured): restore it.
+            r = subprocess.run([os.path.join(ROOT, "scripts", "ansible.sh"), "playbooks/cau.yml"],
+                               capture_output=True, text=True, timeout=1800)
+            sched = node_ps(f"(Get-CauClusterRole -ClusterName {CLUSTER} | Where-Object Name -in 'DaysOfWeek','WeeksOfMonth',"
+                            "'MaxRetriesPerNode' | ForEach-Object { \"$($_.Name)=$($_.Value)\" }) -join '; '")
+            record(r.returncode == 0 and "DaysOfWeek=Tuesday" in sched, "cau",
+                   "monthly schedule restored after the forced run (playbooks/cau.yml)", sched)
     for n, ip in NODES.items():
         gates = Win(n, ip).ps("Get-Content C:\\ProgramData\\CAU\\gates.log -Tail 2 -ErrorAction SilentlyContinue")
         last2 = [x for x in gates.splitlines() if x.strip()][-2:]
@@ -224,7 +294,9 @@ def main(report_file: str, analyse_only: bool = False) -> int:
         fh.write("Generated by `scripts/cau-run.sh` (`tests/cau/run.py`): the CAU clustered role of hq-hvc01 patches both "
                  "Hyper-V nodes one at a time (drain, patch, reboot, resume, health gates) while hq-san01 checks each guest "
                  "every 0.5 s with a ping and an HTTP request (issue #24).\n\n")
-        fh.write(f"- Run: {datetime.datetime.now().astimezone():%Y-%m-%d %H:%M %Z} - commit `{commit}`\n")
+        mode = ("analysis of the last run" if analyse_only else
+                "rehearsal: every node drained and rebooted, updates or not" if force_drain else "patch run")
+        fh.write(f"- Run: {datetime.datetime.now().astimezone():%Y-%m-%d %H:%M %Z} - commit `{commit}` - {mode}\n")
         fh.write(f"- Result: **{len(rows) - failures}/{len(rows)} passed** in {elapsed / 60:.0f} min\n\n")
         fh.write("| | Area | Check | Observed |\n| --- | --- | --- | --- |\n")
         for ok, area, check, value in rows:
@@ -237,7 +309,7 @@ def main(report_file: str, analyse_only: bool = False) -> int:
 
 
 if __name__ == "__main__":
-    args = [a for a in sys.argv[1:] if a != "--analyse-only"]
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
     if len(args) != 1:
         sys.exit(__doc__)
-    sys.exit(main(args[0], analyse_only="--analyse-only" in sys.argv))
+    sys.exit(main(args[0], analyse_only="--analyse-only" in sys.argv, force_drain="--force-drain" in sys.argv))

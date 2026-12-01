@@ -25,6 +25,17 @@
     enabled: true
   loop: [hv-vss-daemon, hv-kvp-daemon]
 
+# fwupd updates device firmware: a VM has none to update, and it is the process the kernel
+# OOM-killed in hq-app01 during the first CAU run (#24) - a few hundred MB for nothing, plus a
+# network-facing daemon. Masked, with its refresh timer.
+- name: No firmware update daemon in a VM
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+    masked: true
+  loop: [fwupd.service, fwupd-refresh.timer]
+
 # The workload the availability tests watch (issue #24, CAU): a tiny HTTP service whose page
 # names the guest and its boot, so a probe sees both "it answers" and "it did not reboot".
 # Python's http.server from the image, run by systemd as an unprivileged dynamic user.
