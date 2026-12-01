@@ -301,9 +301,10 @@ def main(report_file: str, analyse_only: bool = False, force_drain: bool = False
         fh.write("| | Area | Check | Observed |\n| --- | --- | --- | --- |\n")
         for ok, area, check, value in rows:
             fh.write(f"| {'✅' if ok else '❌'} | {area} | {check} | {str(value).replace('|', '/')} |\n")
-        fh.write("\n## Updates installed (CAU report)\n\n")
-        for n in rep["nodes"]:
-            fh.write(f"- **{n['node']}** ({n['status']}): " + ("; ".join(n["updates"]) or "none") + "\n")
+        if rep["nodes"]:  # a CAU run (the rehearsal installs nothing)
+            fh.write("\n## Updates installed (CAU report)\n\n")
+            for n in rep["nodes"]:
+                fh.write(f"- **{n['node']}** ({n['status']}): " + ("; ".join(n["updates"]) or "none") + "\n")
     print(f"--- {len(rows) - failures}/{len(rows)} passed in {elapsed / 60:.0f} min - report: {report_file}")
     return 1 if failures else 0
 
