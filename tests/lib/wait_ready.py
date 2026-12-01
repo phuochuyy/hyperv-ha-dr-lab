@@ -60,6 +60,9 @@ CHECKS = {
     "cluster": [cluster],
     "backup": [cluster, file_server, veeam_ready],
     "dr": [domain, file_server, veeam_ready],
+    # Every lab VM (capacity runs): both DCs replicating, the cluster and its guests, the file
+    # server and Veeam all answering at once.
+    "full": [domain, cluster, file_server, veeam_ready],
 }
 
 

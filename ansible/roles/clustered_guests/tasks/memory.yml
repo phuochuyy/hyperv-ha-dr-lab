@@ -1,0 +1,34 @@
+# Dynamic Memory (issue #23) on guests created before it was in the inventory. It can only be
+# switched on while the VM is off, and only by the node that owns the role: the nodes accept WinRM
+# from the admin host only, so a node cannot manage another node's VMs.
+#
+# Taking a VM role offline also takes its "Virtual Machine Configuration" resource offline, and the
+# node then unregisters the VM (Get-VM no longer sees it). So: stop the role, bring only the
+# configuration resource back, change the memory, start the role. The guest is down for one reboot.
+- name: Guests owned by this node get the inventory's Dynamic Memory
+  become: true
+  ansible.windows.win_powershell:
+    parameters:
+      GuestJson: "{{ item | to_json }}"
+    script: |
+      param([string]$GuestJson)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $g = $GuestJson | ConvertFrom-Json
+      try { $grp = Get-ClusterGroup -Name $g.name } catch { return } # not created yet: main.yml does it
+      if ($grp.OwnerNode.Name -ne $env:COMPUTERNAME) { return }
+      $want = @{ Startup = [int64]$g.memory_mb * 1MB; Minimum = [int64]$g.memory_min_mb * 1MB
+                 Maximum = [int64]$g.memory_max_mb * 1MB }
+      $mem = Get-VMMemory -VMName $g.name
+      if ($mem.DynamicMemoryEnabled -and $mem.Startup -eq $want.Startup -and
+          $mem.Minimum -eq $want.Minimum -and $mem.Maximum -eq $want.Maximum) { return }
+      Stop-ClusterGroup -Name $g.name | Out-Null
+      $grp | Get-ClusterResource | Where-Object ResourceType -eq 'Virtual Machine Configuration' |
+          Start-ClusterResource | Out-Null
+      Set-VMMemory -VMName $g.name -DynamicMemoryEnabled $true -StartupBytes $want.Startup `
+          -MinimumBytes $want.Minimum -MaximumBytes $want.Maximum
+      Start-ClusterGroup -Name $g.name | Out-Null
+      $Ansible.Changed = $true
+  loop: "{{ cluster_guests }}"
+  loop_control:
+    label: "{{ item.name }}"

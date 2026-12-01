@@ -3,11 +3,17 @@
 # in order, shut down (cleanly, through the guest) the lab VMs that are not in it. VMs that do not
 # exist yet are skipped. Talks to the Proxmox API with the Terraform token.
 #
-# Usage: scripts/lab-profile.sh status|off|core|cluster|dr|backup|ad-lab
+# Usage: scripts/lab-profile.sh status|off|core|cluster|dr|backup|ad-lab|full
+#
+# Before anything is stopped or started, the companion repo's memory guardrail checks that the
+# profile's VMs fit the host's memory budget (lab-mem.py preflight, companion ADR-0006). A profile
+# that does not fit is refused, and the running lab is left untouched.
 set -euo pipefail
 
 TOKEN_FILE="${TOKEN_FILE:-${HOME}/.config/pve/terraform-token.json}"
 API="https://127.0.0.1:8006/api2/json/nodes/pve"
+ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
+LAB_MEM="${LAB_MEM:-$(dirname "${ROOT}")/enterprise-ad-network-lab/scripts/host/lab-mem.py}"
 
 # Start order matters: firewall, DC, storage, then the nodes that depend on them.
 declare -A PROFILE=(
@@ -17,6 +23,9 @@ declare -A PROFILE=(
   [dr]="101 102 201 202 211 311 322 321"
   [off]=""
   [ad-lab]="101 102 201 202 211 221 231"
+  # Every lab VM of both repos: capacity evidence and health checks only, never RTO timings
+  # (they would measure the swapping laptop, not the design).
+  [full]="101 102 201 202 211 221 311 301 302 322 321 231"
 )
 # Every VM a profile may touch (both repos), in stop order: the reverse of their dependencies.
 # The Hyper-V nodes go one at a time: the first one drains its roles to the second, and when the
@@ -64,6 +73,15 @@ want=" ${PROFILE[${target}]} "
   sleep 5
 done
 [[ "${target}" == off || "$(timedatectl show -p NTPSynchronized --value)" == yes ]] || die "host clock not NTP-synchronised after 5 min (chronyc tracking)"
+
+# Memory guardrail: refuse before touching anything. VMs outside LAB_VMS that are running count
+# against the budget too, because this script leaves them alone.
+if [[ "${target}" != off ]]; then
+  [[ -x "${LAB_MEM}" ]] || die "memory guardrail ${LAB_MEM} not found (clone the companion repo next to this one, or set LAB_MEM)"
+  echo "--- memory preflight ${target}"
+  "${LAB_MEM}" preflight --want "${PROFILE[${target}]}" --managed "${LAB_VMS}" ||
+    die "profile ${target} does not fit the host memory budget"
+fi
 
 # Stop first, so the RAM is free before the profile's VMs start.
 for id in ${LAB_VMS}; do

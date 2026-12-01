@@ -1,5 +1,8 @@
 # Highly available guests on the cluster (issue #6): Generation 2 Ubuntu VMs on the CSV, made
 # cluster roles with a preferred node each. Runs on the first node as the domain admin (become).
+- name: Dynamic Memory on existing guests (each node, for the guests it owns)
+  ansible.builtin.import_tasks: memory.yml
+
 - name: Guests (first node)
   when: inventory_hostname == groups['hyperv_nodes'][0]
   become: true
@@ -44,7 +47,8 @@
               $vm = New-VM -Name $g.name -Generation 2 -MemoryStartupBytes ([int64]$g.memory_mb * 1MB) -VHDPath $vhd `
                   -SwitchName $Switch -Path (Join-Path $Mount 'Hyper-V')
               Set-VMProcessor -VM $vm -Count 1
-              Set-VMMemory -VM $vm -DynamicMemoryEnabled $false
+              Set-VMMemory -VM $vm -DynamicMemoryEnabled $true -StartupBytes ([int64]$g.memory_mb * 1MB) `
+                  -MinimumBytes ([int64]$g.memory_min_mb * 1MB) -MaximumBytes ([int64]$g.memory_max_mb * 1MB)
               # Ubuntu's shim is signed by the Microsoft UEFI CA, not the Windows one.
               Set-VMFirmware -VM $vm -SecureBootTemplate MicrosoftUEFICertificateAuthority
               Add-VMDvdDrive -VM $vm -Path (Join-Path $Mount "Images\seed-$($g.name).iso")
@@ -76,3 +80,6 @@
 
     - name: Verify the guests
       ansible.builtin.import_tasks: verify.yml
+
+- name: Verify Dynamic Memory
+  ansible.builtin.import_tasks: memory_verify.yml

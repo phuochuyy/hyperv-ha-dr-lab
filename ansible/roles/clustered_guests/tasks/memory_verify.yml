@@ -1,0 +1,39 @@
+# Each node reports the guests it runs; the first node checks them all together.
+- name: Memory of the guests this node runs
+  become: true
+  ansible.windows.win_powershell:
+    depth: 3
+    parameters:
+      NamesJson: "{{ cluster_guests | map(attribute='name') | list | to_json }}"
+    script: |
+      param([string]$NamesJson)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $names = @($NamesJson | ConvertFrom-Json | ForEach-Object { $_ })
+      $deadline = (Get-Date).AddMinutes(3)
+      do { # MemoryDemand stays 0 until hv_balloon in the guest reports, shortly after boot
+          $vms = @(Get-VM | Where-Object { $names -contains $_.Name -and $_.State -eq 'Running' })
+          $waiting = @($vms | Where-Object { $_.MemoryDemand -eq 0 })
+          if ($waiting) { Start-Sleep 10 }
+      } while ($waiting -and (Get-Date) -lt $deadline)
+      @($vms | ForEach-Object {
+          @{ name = $_.Name; dynamic = $_.DynamicMemoryEnabled; min_mb = [int]($_.MemoryMinimum / 1MB)
+             max_mb = [int]($_.MemoryMaximum / 1MB); assigned_mb = [int]($_.MemoryAssigned / 1MB)
+             demand_mb = [int]($_.MemoryDemand / 1MB); status = "$($_.MemoryStatus)" } })
+  register: clustered_guests_memory
+
+- name: Every guest has Dynamic Memory within the inventory's bounds and reports its demand
+  when: inventory_hostname == groups['hyperv_nodes'][0]
+  vars:
+    m: "{{ groups['hyperv_nodes'] | map('extract', hostvars, ['clustered_guests_memory', 'output']) | flatten | sort(attribute='name') }}"
+    want: "{{ cluster_guests | sort(attribute='name') }}"
+  ansible.builtin.assert:
+    that:
+      - m | map(attribute='name') | list == want | map(attribute='name') | list
+      - m | map(attribute='dynamic') | unique == [true]
+      - m | map(attribute='min_mb') | list == want | map(attribute='memory_min_mb') | list
+      - m | map(attribute='max_mb') | list == want | map(attribute='memory_max_mb') | list
+      # 0 = the host is blind (no hv_balloon in the guest): only hot-add would work
+      - m | map(attribute='demand_mb') | min > 0
+    fail_msg: "{{ m | to_json }}"
+    quiet: true

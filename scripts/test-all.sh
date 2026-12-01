@@ -5,12 +5,18 @@
 #   backup  - hardened repository probes, restore test (full VM and file-level restore)
 #   dr      - the three DR drills (deleted files, ransomware, failed DC)
 # Takes about 85 min and is disruptive: a node is powered off, hq-app01 is replaced by its restore,
-# hq-dc01 by its own. Exit code: number of failed suites.
+# hq-dc01 by its own. Exit code: number of failed suites (the memory guardrail counts as one).
+#
+# Host memory is recorded for the whole run (companion repo's lab-mem.py watch, ADR-0006) and
+# summarized in docs/capacity/test-all.md. Each suite's log starts with the memory pressure at
+# that moment, because a failover or restore time measured while the host swaps is not valid.
 #
 # Usage: scripts/test-all.sh 2>&1 | tee test-all.log
 set -uo pipefail
 
 ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
+LAB_MEM="${LAB_MEM:-$(dirname "${ROOT}")/enterprise-ad-network-lab/scripts/host/lab-mem.py}"
+STATE_DIR="${XDG_STATE_HOME:-${HOME}/.local/state}/lab"
 PHASES=(
   "cluster:storage-path-test cluster-report cluster-failover-test"
   "backup:backup-hardening-test backup-restore-test"
@@ -24,6 +30,7 @@ run() { # <label> <command...>
   local label="$1" t
   shift
   echo "=== ${label}"
+  echo "=== memory pressure: $("${LAB_MEM}" pressure)"
   t=$(date +%s)
   total=$((total + 1))
   if "$@"; then
@@ -35,6 +42,13 @@ run() { # <label> <command...>
 }
 
 echo "=== release check at $(git -C "${ROOT}" rev-parse --short HEAD) - $(date -Is)"
+[[ -x "${LAB_MEM}" ]] || { echo "error: ${LAB_MEM} not found (companion repo)" >&2; exit 1; }
+mkdir -p "${STATE_DIR}" "${ROOT}/docs/capacity"
+mem_log="${STATE_DIR}/test-all-$(date +%Y%m%d-%H%M).jsonl"
+"${LAB_MEM}" watch --out "${mem_log}" &
+watch_pid=$!
+trap 'kill -INT "${watch_pid}" 2>/dev/null' EXIT
+echo "=== memory samples: ${mem_log}"
 for phase in "${PHASES[@]}"; do
   profile="${phase%%:*}"
   echo "=== profile ${profile}"
@@ -57,5 +71,13 @@ for phase in "${PHASES[@]}"; do
     done
   fi
 done
+kill -INT "${watch_pid}" && wait "${watch_pid}"
+if "${LAB_MEM}" report "${mem_log}" --title "Host memory during the release check" \
+  >"${ROOT}/docs/capacity/test-all.md"; then
+  echo "=== memory guardrail: PASS (docs/capacity/test-all.md)"
+else
+  echo "=== memory guardrail: FAIL (docs/capacity/test-all.md)"
+  failed=$((failed + 1))
+fi
 echo "=== ${total} suites, ${failed} failed, $((($(date +%s) - start) / 60)) min"
 exit "${failed}"

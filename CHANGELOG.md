@@ -5,6 +5,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ## [Unreleased]
 
+### Added
+
+- Memory guardrails (#23, companion ADR-0006):
+  - `lab-profile.sh` refuses a profile over the host memory budget before touching any VM.
+  - New profile `full`, with every lab VM of both repos.
+  - `test-all.sh` records host memory, reports it in `docs/capacity/test-all.md` and logs the memory pressure before each suite.
+- Ballooning floors: hq-bkp01 5120 MB, hq-bkr01 1024 MB.
+- Hyper-V Dynamic Memory for hq-app01 and hq-app02 (256-1024 MB), converted in place on the owning node and verified.
+
+### Changed
+
+- Companion module `pve-vm` v1.2.0: `started` applies at creation only, so an apply no longer starts VMs a profile stopped.
+
 ## [1.0.0] - 2026-12-01
 
 First release. Release check `scripts/test-all.sh`: 8 suites, 0 failed, 83 min (log attached to the release).
