@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Storage path failover test: pull each iSCSI "cable" in turn while a node does verified I/O.
+First, CHAP is proven enforced: logins with a wrong secret and without CHAP are refused.
 
 On the first Hyper-V node, a writer writes 4 MiB blocks with write-through to the CSV LUN (the
 raw volume before the cluster exists, the Cluster Shared Volume after), reads each one back
@@ -28,6 +29,24 @@ from remote import Win  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NODE = {"name": "hq-hv01", "ip": "172.16.20.31", "vmid": 301}
+TARGET = "iqn.2026-11.internal.huylab.corp:hq-san01.cluster"
+# CHAP is enforced, proven by refusal: a login with a wrong secret (valid length: Windows itself
+# refuses a secret outside 12-16 bytes before sending it), and one without CHAP, from the
+# node's own fabric-A portal. targetcli marks every session "(NOT AUTHENTICATED)" - that label
+# means no MUTUAL CHAP (the target does not authenticate itself), not that the initiator skipped
+# CHAP. The running sessions are not touched; an accepted login would be disconnected at once.
+CHAP_PROBE = r"""
+foreach ($case in @(@{ n = 'wrong-secret'; a = @{ AuthenticationType = 'ONEWAYCHAP'; ChapUsername = $env:COMPUTERNAME.ToLower(); ChapSecret = ('x' * 14) } },
+                    @{ n = 'no-chap'; a = @{ AuthenticationType = 'NONE' } })) {
+    $a = $case.a
+    try {
+        $s = Connect-IscsiTarget -NodeAddress '%TARGET%' -TargetPortalAddress 172.16.50.41 -InitiatorPortalAddress 172.16.50.31 `
+            -IsMultipathEnabled $true @a -ErrorAction Stop
+        Disconnect-IscsiTarget -SessionIdentifier $s.SessionIdentifier -Confirm:$false
+        "$($case.n)=ACCEPTED"
+    } catch { "$($case.n)=$($_.Exception.Message.Trim())" }
+}
+""".replace("%TARGET%", TARGET)
 FABRICS = [("iSCSI-A", "net2"), ("iSCSI-B", "net3")]  # Windows adapter, Proxmox NIC
 LUN_GB = 50  # the CSV LUN
 CSV_PATH = r"C:\ClusterStorage\CSV"  # cluster_csv_mount (role failover_cluster)
@@ -123,6 +142,10 @@ def main(report_file: str) -> int:
         out = probe.ps("Get-NetAdapterStatistics -Name iSCSI-A, iSCSI-B | ForEach-Object { \"$($_.Name)=$($_.SentBytes + $_.ReceivedBytes)\" }")
         return {k: int(v) for k, v in (line.split("=") for line in out.splitlines())}
 
+    chap = dict(line.split("=", 1) for line in probe.ps(CHAP_PROBE).splitlines() if "=" in line)
+    record("Authentication Failure" in chap.get("wrong-secret", ""), "CHAP: a login with a wrong secret is refused",
+           chap.get("wrong-secret", "?"))
+    record(chap.get("no-chap", "ACCEPTED") != "ACCEPTED", "CHAP: a login without CHAP is refused", chap.get("no-chap", "?"))
     before = optimized()
     record(before == [2, 2], "before: both paths active/optimized on both LUNs", f"optimized per disk {before}")
     result = {}

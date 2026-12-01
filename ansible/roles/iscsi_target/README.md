@@ -17,6 +17,13 @@ The CHAP secret comes from `~/.config/lab/secrets.json` (`iscsi_chap_secret`, ge
 
 ## Pitfalls found while building it
 
+- **targetcli shows every session as "(NOT AUTHENTICATED)" although CHAP is enforced.** The label
+  comes from the ACL's `authenticate_target` attribute: mutual CHAP, the target authenticating
+  itself to the initiator. It says nothing about the initiator's one-way CHAP. Proven instead by
+  refusal: a login from hq-hv01 with a wrong secret fails with *Authentication Failure*, one
+  without CHAP with *Target Error* (`scripts/storage-path-test.sh` checks both). Mutual CHAP is
+  backlog (#34).
+
 1. **SCSI-3 persistent reservations failed until `pr/` existed.** `Test-Cluster` failed *Validate
    SCSI-3 Persistent Reservation* with *REGISTER AND IGNORE EXISTING ... The device is not ready*.
    The target's kernel log showed why: `filp_open(/etc/rtslib-fb-target/pr/aptpl_<serial>) for
