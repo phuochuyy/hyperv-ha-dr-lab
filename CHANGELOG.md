@@ -7,6 +7,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ### Added
 
+- Cluster-Aware Updating (#24, `docs/cau/`):
+  - the CAU clustered role (role `cau`): monthly, pre/post health gates, `MaxFailedNodes 0`, prestaged computer object;
+  - `playbooks/cau-run.yml` patches now;
+  - `scripts/cau-run.sh` measures a run with ping and HTTP probes on every guest. `--force-drain` rehearses the drain path without updates and is part of the release check.
+  - First real run: both nodes 20348.587 -> 20348.2113 in 25 min. It also exposed a 35 s application outage, fixed below.
+- Guest health page (`hv_guest`, :8080): hostname and boot id, watched by the availability probes.
 - Memory guardrails (#23, companion ADR-0006):
   - `lab-profile.sh` refuses a profile over the host memory budget before touching any VM.
   - New profile `full`, with every lab VM of both repos.
@@ -23,6 +29,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ### Changed
 
+- Guests' Dynamic Memory floor 256 -> 512 MB, and `fwupd` masked in the guests: during a CAU drain, hq-app01 ran out of memory at the 256 MB floor and its HTTP service stalled for 35.5 s while ping answered. After the fix, the rehearsal measured a longest HTTP gap of 2.3 s.
+- WinRM HTTP 5985 opened between the Hyper-V nodes only, for CAU.
 - Ansible and the tests reach domain members as `CORP\Administrator`: Windows LAPS of the companion repo (#33, its ADR-0007) now owns the local Administrator of hq-fs01 and of the Hyper-V nodes. The WORKGROUP backup server keeps its local account; `hyperv_node` uses the template's local account only until the join. Verified by the full release check with LAPS and the CIS member baseline on the nodes: 8/8 suites.
 - Companion module `pve-vm` v1.2.0: `started` applies at creation only, so an apply no longer starts VMs a profile stopped.
 

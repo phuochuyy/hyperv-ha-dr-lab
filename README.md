@@ -17,6 +17,7 @@ commits its report. There are no screenshots.
 | Cluster | hq-hvc01: Test-Cluster gate, Cluster Shared Volume, disk witness, named cluster networks, live migration on its own VLAN, 30 s VM resiliency period | role `failover_cluster` |
 | Workloads | Highly available Ubuntu guests on the CSV with preferred owners, clean shutdown when the cluster stops, Hyper-V VSS integration | roles `guest_images`, `clustered_guests`, `hv_guest` |
 | Backup | hq-bkp01: Veeam B&R 13 CE, unattended, in a workgroup. hq-bkr01: hardened repository (XFS reflink, immutability, single-use credentials, default-drop firewall). Encrypted jobs for the cluster's guests (Hyper-V) and for hq-dc01 / hq-fs01 (Veeam Agent), least-privilege service accounts | roles `veeam_server`, `hardened_repo`, [ADR-0004](docs/adr/0004-backup-veeam-hardened-repository.md) |
+| Patching | Cluster-Aware Updating in self-updating mode, monthly, one node at a time with drain and failback, health gates before and after each node | role `cau`, [docs/cau](docs/cau/README.md) |
 | Recovery | Restore worker for bare-metal style restores of Proxmox VMs from agent backups. Non-authoritative DC restore through DSRM | role `restore_worker`, [ADR-0005](docs/adr/0005-restore-a-failed-dc-from-an-agent-backup.md) |
 
 Design: [architecture, networks, storage, cluster, backup, RAM budget](docs/architecture.md),
@@ -29,6 +30,7 @@ Design: [architecture, networks, storage, cluster, backup, RAM budget](docs/arch
 | `scripts/storage-path-test.sh` | Each iSCSI fabric unplugged in turn during verified write-through I/O: no I/O error, failover stall under the guests' disk timeout | 9/9 | [path-failover-report](docs/storage/path-failover-report.md) |
 | `scripts/cluster-report.sh` | Test-Cluster validation (the gate before the cluster was created) and the live cluster state | no failed category | [validation-report](docs/cluster/validation-report.md) |
 | `scripts/cluster-failover-test.sh` | Live migration of every guest under continuous ping, then a hard power-off of a node: detection, failover, RTO, failback | 20/20 | [failover-test-report](docs/cluster/failover-test-report.md) |
+| `scripts/cau-run.sh` | A CAU patch run (or `--force-drain` rehearsal) under ping and HTTP probes on every guest: node results, builds, gates, validation, longest outage, no guest reboot | patch run 11/12, rehearsal after the fix 14/14 | [run-report](docs/cau/run-report.md), [rehearsal-report](docs/cau/rehearsal-report.md) |
 | `scripts/backup-hardening-test.sh` | What a compromised Veeam server, another server and the admin host can reach on the hardened repository | 14/14 | [hardened-repo-report](docs/backup/hardened-repo-report.md) |
 | `scripts/backup-restore-test.sh` | Known content backed up, destroyed and restored: full VM restore of a clustered guest, file-level restore | 12/12 | [restore-test-report](docs/backup/restore-test-report.md) |
 | `scripts/dr-drill.sh files\|ransomware\|dc` | The DR drills below | see the table | [docs/dr](docs/dr/) |
@@ -71,6 +73,8 @@ table is regenerated from the reports. The targets, the method and the limits ar
 
   Each runbook is rehearsed by the test or drill it links.
 - [DR plan](docs/dr/README.md): targets, the drills and their limits.
+- [Patching the cluster](docs/cau/README.md): `playbooks/cau-run.yml` patches now; CAU does it
+  every third Tuesday by itself.
 - Each role's README lists the pitfalls found while building it, with the observed evidence.
 - The lab's RAM is switched with `scripts/lab-profile.sh off|core|cluster|backup|dr|ad-lab`. It
   stops VMs in reverse dependency order.
