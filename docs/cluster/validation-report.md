@@ -2,7 +2,7 @@
 
 `Test-Cluster` on hq-hv01 and hq-hv02, run by the `failover_cluster` role before it created hq-hvc01 (the role stops if any category fails). Parsed from the full HTML report, which stays on hq-hv01 at `C:\Windows\Cluster\Reports\hq-hvc01-validation.htm`.
 
-- Validation run: 2026-11-29 21:43 (node time) - report generated 2026-12-01 01:36 +07 at commit `5d1a7fa`
+- Validation run: 2026-11-29 21:43 (node time) - report generated 2026-12-02 00:55 +07 at commit `1f4f916`
 - Result: **no failed category** - Hyper-V Configuration: Success, Inventory: Success, Network: Success, Storage: Success, System Configuration: Warning
 
 ## Tests

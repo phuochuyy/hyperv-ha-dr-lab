@@ -55,9 +55,9 @@ table is regenerated from the reports. The targets, the method and the limits ar
 
 | Drill | Result | RTO measured (target) | RPO measured (target) | Run |
 | --- | --- | --- | --- | --- |
-| [Deleted files on a share](docs/dr/files-report.md) | ✅ 8/8 | 54 s (15 min) | 4 min 15 s (24 h) | 2026-12-01 |
-| [Ransomware on a share, Veeam server compromised](docs/dr/ransomware-report.md) | ✅ 13/13 | 66 s (1 h) | 4 min 13 s (24 h) | 2026-12-01 |
-| [Failed domain controller (non-authoritative restore)](docs/dr/dc-report.md) | ✅ 21/21 | 4 min 45 s (1 h) | 4 min 18 s (AD data 0, image 24 h) | 2026-12-01 |
+| [Deleted files on a share](docs/dr/files-report.md) | ✅ 8/8 | 48 s (15 min) | 4 min 15 s (24 h) | 2026-12-02 |
+| [Ransomware on a share, Veeam server compromised](docs/dr/ransomware-report.md) | ✅ 13/13 | 82 s (1 h) | 4 min 14 s (24 h) | 2026-12-02 |
+| [Failed domain controller (non-authoritative restore)](docs/dr/dc-report.md) | ✅ 21/21 | 6 min 16 s (1 h) | 4 min 22 s (AD data 0, image 24 h) | 2026-12-02 |
 
 <!-- dr-table:end -->
 

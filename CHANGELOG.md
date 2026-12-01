@@ -23,6 +23,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ### Changed
 
+- Ansible and the tests reach domain members as `CORP\Administrator`: Windows LAPS of the companion repo (#33, its ADR-0007) now owns the local Administrator of hq-fs01 and of the Hyper-V nodes. The WORKGROUP backup server keeps its local account; `hyperv_node` uses the template's local account only until the join. Verified by the full release check with LAPS and the CIS member baseline on the nodes: 8/8 suites.
 - Companion module `pve-vm` v1.2.0: `started` applies at creation only, so an apply no longer starts VMs a profile stopped.
 
 ## [1.0.0] - 2026-12-01
