@@ -61,7 +61,7 @@ trap - EXIT
   guard=$?
   echo "## Workload"
   echo
-  echo "Profile \`${profile}\`, started cold at $(date -d "@$(head -c 200 "${mem_log}" | jq -r .ts)" -Is)."
+  echo "Profile \`${profile}\`, started cold at $(date -d "@$(head -n 1 "${mem_log}" | jq -r .ts)" -Is)."
   echo "Host swap devices (name, priority): ${swaps%, }. vm.swappiness $(cat /proc/sys/vm/swappiness)."
   echo
   echo "| Step | Duration | Result |"

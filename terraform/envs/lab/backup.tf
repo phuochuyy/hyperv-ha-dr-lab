@@ -19,9 +19,12 @@ module "veeam_server" {
   os_type        = "win11"
   cpu_cores      = 4
   memory_mb      = 6144
-  memory_min_mb  = 5120 # ballooning floor: Veeam commits ~6 GB during jobs (companion ADR-0006)
-  disks          = [{ interface = "scsi0", size_gb = 80 }]
-  tags           = ["site-hq", "backup"]
+  # No ballooning: during jobs Veeam commits up to 7.9 GB, and squeezed to its 5 GB floor it starved a
+  # job thread for 15 min (capacity run ab-zram, companion ADR-0006). The backup server is critical
+  # whenever a job runs, so it keeps all of its RAM.
+  memory_min_mb = 0
+  disks         = [{ interface = "scsi0", size_gb = 80 }]
+  tags          = ["site-hq", "backup"]
 
   network_devices = [
     { bridge = var.hq_trunk, vlan_id = 20, mac_address = "BC:24:11:03:21:01" },

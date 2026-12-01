@@ -121,7 +121,7 @@ Ansible. Windows' own enumeration order is not stable across clones.
 The host has 23.8 GB of RAM and 8 GB of disk swap, and the lab overcommits on purpose. The rules
 are in the companion repo: `docs/host/memory.md` and ADR-0006.
 
-- **Budget.** Guests may use RAM - 2 GB + 50% of disk swap = **25.8 GB**.
+- **Budget.** Guests may use RAM - 2 GB + 50% of disk swap + a zram credit = **27.9 GB**. The zram credit is 4 GB at a 2:1 ratio; 2.8:1 was measured.
 - **Floors.** A VM's floor is its ballooning minimum, or all its RAM when ballooning is off.
 - **Admission.** `scripts/lab-profile.sh` refuses a profile whose summed floors exceed the
   budget. It checks this before it stops or starts anything (`lab-mem.py preflight`).
@@ -133,7 +133,7 @@ are in the companion repo: `docs/host/memory.md` and ADR-0006.
 | --- | --- | --- | --- |
 | hq-hv01, hq-hv02 | 4096 each | fixed | Nested hypervisors cannot answer a balloon. Their guests use Hyper-V Dynamic Memory instead (256-1024 MB) |
 | hq-san01 | 1024 | fixed | iSCSI target of the CSV |
-| hq-bkp01 | 6144 | 5120 | Veeam commits about 6 GB during jobs |
+| hq-bkp01 | 6144 | fixed | Veeam commits up to 7.9 GB during jobs. At a 5 GB floor it starved a job for 15 min (zram A/B), so it no longer balloons |
 | hq-bkr01 | 1536 | 1024 | Transport service only |
 
 Profiles are switched with `scripts/lab-profile.sh <profile>`. It starts the profile's VMs in
@@ -143,10 +143,10 @@ order and shuts down the lab VMs that are not in it.
 | --- | --- | --- | --- |
 | `core` | hq-fw01, hq-dc01 (companion repo) | 3 GB | 3 GB |
 | `cluster` | core + hq-san01, hq-hv01, hq-hv02 | 12 GB | 12 GB |
-| `backup` | cluster + hq-fs01, hq-bkp01, hq-bkr01 | 21.5 GB | 19.5 GB |
-| `dr` | core + br-fw01, br-dc01, hq-fs01, hq-san01, hq-bkp01, hq-bkr01: the DR drills, no cluster | 16.5 GB | 14.5 GB |
+| `backup` | cluster + hq-fs01, hq-bkp01, hq-bkr01 | 21.5 GB | 20.5 GB |
+| `dr` | core + br-fw01, br-dc01, hq-fs01, hq-san01, hq-bkp01, hq-bkr01: the DR drills, no cluster | 16.5 GB | 15.5 GB |
 | `ad-lab` | the companion repo's whole lab (to run its tests) | 12 GB | 10 GB |
-| `full` | every lab VM of both repos: capacity evidence and health checks only, never RTO timings | 28.5 GB (1.23x RAM) | 25 GB |
+| `full` | every lab VM of both repos: capacity evidence and health checks only, never RTO timings. Measured peak disk swap 30.3% with zram ([capacity/ab-zram.md](capacity/ab-zram.md)) | 28.5 GB (1.23x RAM) | 26 GB |
 | `off` | nothing: every lab VM shut down, in dependency order | 0 | 0 |
 
 VMs are stopped in the reverse of their dependencies: backup, clients, the Hyper-V nodes one at
