@@ -31,7 +31,7 @@ Design: [architecture, networks, storage, cluster, backup, RAM budget](docs/arch
 | `scripts/cluster-report.sh` | Test-Cluster validation (the gate before the cluster was created) and the live cluster state | no failed category | [validation-report](docs/cluster/validation-report.md) |
 | `scripts/cluster-failover-test.sh` | Live migration of every guest under continuous ping, then a hard power-off of a node: detection, failover, RTO, failback | 20/20 | [failover-test-report](docs/cluster/failover-test-report.md) |
 | `scripts/cau-run.sh` | A CAU patch run (or `--force-drain` rehearsal) under ping and HTTP probes on every guest: node results, builds, gates, validation, longest outage, no guest reboot | patch run 11/12, rehearsal after the fix 14/14 | [run-report](docs/cau/run-report.md), [rehearsal-report](docs/cau/rehearsal-report.md) |
-| `scripts/backup-hardening-test.sh` | What a compromised Veeam server, another server and the admin host can reach on the hardened repository | 14/14 | [hardened-repo-report](docs/backup/hardened-repo-report.md) |
+| `scripts/backup-hardening-test.sh` | What a compromised Veeam server, another server, the admin host and the hypervisor's guest agent can reach on the hardened repository; no time-shift lock, every backup file immutable | 18/18 | [hardened-repo-report](docs/backup/hardened-repo-report.md) |
 | `scripts/backup-restore-test.sh` | Known content backed up, destroyed and restored: full VM restore of a clustered guest, file-level restore | 12/12 | [restore-test-report](docs/backup/restore-test-report.md) |
 | `scripts/dr-drill.sh files\|ransomware\|dc` | The DR drills below | see the table | [docs/dr](docs/dr/) |
 
@@ -69,7 +69,9 @@ table is regenerated from the reports. The targets, the method and the limits ar
   - [Hyper-V node failure](docs/runbooks/node-failure.md);
   - [storage path or CSV loss](docs/runbooks/storage-path-csv-loss.md);
   - [restore from backup](docs/runbooks/restore.md): files, clustered VM, domain controller, and
-    what to do when the backups themselves are attacked.
+    what to do when the backups themselves are attacked;
+  - [hardened repository time-shift lock](docs/runbooks/hardened-repo-time-lock.md): a lab
+    power-off or a clock attack, and the verified reset (`scripts/hardened-repo-time-lock.sh`).
 
   Each runbook is rehearsed by the test or drill it links.
 - [DR plan](docs/dr/README.md): targets, the drills and their limits.
