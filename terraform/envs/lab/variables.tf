@@ -28,6 +28,12 @@ variable "hq_trunk" {
   default     = "vmbr10"
 }
 
+variable "branch_trunk" {
+  description = "Branch VLAN-aware trunk bridge, created by the companion repo (enterprise-ad-network-lab)."
+  type        = string
+  default     = "vmbr20"
+}
+
 variable "ad_domain" {
   description = "AD DNS domain of the companion repo."
   type        = string

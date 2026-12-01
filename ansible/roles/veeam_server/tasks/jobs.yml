@@ -167,3 +167,65 @@
   loop: "{{ veeam_agent_jobs }}"
   loop_control:
     label: "{{ item.name }}"
+
+# --- Off-site copy (#25) ---------------------------------------------------------------------------
+- name: Network traffic rule - throttle the copy to Branch below the WAN shaper
+  ansible.windows.win_powershell:
+    executable: "{{ veeam_pwsh }}"
+    parameters:
+      Name: "{{ veeam_traffic_rule.name }}"
+      SrcStart: "{{ veeam_traffic_rule.source[0] }}"
+      SrcEnd: "{{ veeam_traffic_rule.source[1] }}"
+      DstStart: "{{ veeam_traffic_rule.target[0] }}"
+      DstEnd: "{{ veeam_traffic_rule.target[1] }}"
+      Mbps: "{{ veeam_traffic_rule.mbps }}"
+    script: |
+      param([string]$Name, [string]$SrcStart, [string]$SrcEnd, [string]$DstStart, [string]$DstEnd, [int]$Mbps)
+      $ErrorActionPreference = 'Stop'
+      Import-Module Veeam.Backup.PowerShell -WarningAction SilentlyContinue
+      Connect-VBRServer -Server localhost -ForceAcceptTlsCertificate
+      $Ansible.Changed = $false
+      if (-not (Get-VBRNetworkTrafficRule | Where-Object Name -eq $Name)) {
+          Add-VBRNetworkTrafficRule -Name $Name -SourceIPStart $SrcStart -SourceIPEnd $SrcEnd -TargetIPStart $DstStart `
+              -TargetIPEnd $DstEnd -EnableThrottling -ThrottlingValue $Mbps -ThrottlingUnit MbitPerSec | Out-Null
+          $Ansible.Changed = $true
+      }
+  become: true
+
+- name: Backup copy job - every new restore point to the off-site repository, encrypted
+  ansible.windows.win_powershell:
+    executable: "{{ veeam_pwsh }}"
+    parameters:
+      Name: "{{ veeam_copy_job.name }}"
+      Target: "{{ veeam_copy_job.target }}"
+      Points: "{{ veeam_copy_job.restore_points }}"
+      Weeks: "{{ veeam_copy_job.gfs_weeks }}"
+      Months: "{{ veeam_copy_job.gfs_months }}"
+      Hint: "{{ veeam_encryption_hint }}"
+      HvJob: "{{ veeam_hv_job.name }}"
+      AgentJobs: "{{ veeam_agent_hosts | map('regex_replace', '^', 'AGENT ') | list | to_json }}"
+    script: |
+      param([string]$Name, [string]$Target, [int]$Points, [int]$Weeks, [int]$Months, [string]$Hint, [string]$HvJob,
+            [string]$AgentJobs)
+      $ErrorActionPreference = 'Stop'
+      Import-Module Veeam.Backup.PowerShell -WarningAction SilentlyContinue
+      Connect-VBRServer -Server localhost -ForceAcceptTlsCertificate
+      $Ansible.Changed = $false
+      if (Get-VBRBackupCopyJob | Where-Object Name -eq $Name) { return }
+      $jobs = @(Get-VBRJob -Name $HvJob) + @($AgentJobs | ConvertFrom-Json | ForEach-Object {
+          $n = $_; Get-VBRComputerBackupJob | Where-Object Name -eq $n })
+      if ($jobs.Count -lt 3) { throw "source jobs not found: $($jobs.Name -join ', ')" }
+      $key = Get-VBREncryptionKey | Where-Object Description -eq $Hint
+      # Auto / Automatic: the source's compression and block size - the copy moves the blocks as they are,
+      # with no decompress-recompress, and the target keeps XFS fast clone for its synthetic fulls.
+      $storage = New-VBRBackupCopyJobStorageOptions -CompressionLevel Auto -StorageOptimizationType Automatic `
+          -EnableEncryption -EncryptionKey $key
+      # A copy into an immutable repository needs GFS: "Immutable backups feature requires the GFS
+      # retention policy enabled" (measured).
+      $gfs = New-VBRComputerGFSOptions -GFSWeeklyOptions (New-VBRComputerGFSWeeklyOptions -RetentionPeriod $Weeks) `
+          -GFSMonthlyOptions (New-VBRComputerGFSMonthlyOptions -RetentionPeriod $Months)
+      Add-VBRBackupCopyJob -Name $Name -Description 'Managed by Ansible - off-site copy (#25)' -Mode Immediate -DirectOperation `
+          -BackupJob $jobs -TargetRepository (Get-VBRBackupRepository -Name $Target) -RetentionType RestorePoints `
+          -RetentionNumber $Points -StorageOptions $storage -GFSOptions $gfs | Out-Null
+      $Ansible.Changed = $true
+  become: true

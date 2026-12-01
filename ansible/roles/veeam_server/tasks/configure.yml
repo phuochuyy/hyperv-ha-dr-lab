@@ -41,13 +41,13 @@
   become: true
 
 # Single-use credentials: Veeam logs on once (the repository's deployment window is open), elevates
-# with sudo to install its Data Mover, and stores nothing.
-- name: Hardened repository host, with single-use credentials
+# with sudo to install its Data Mover, and stores nothing. One per hardened repository.
+- name: Hardened repository hosts, with single-use credentials
   ansible.windows.win_powershell:
     executable: "{{ veeam_pwsh }}"
     parameters:
-      Name: "{{ veeam_repo_host }}"
-      User: "{{ hostvars[groups['hardened_repos'][0]].hardened_repo_user }}"
+      Name: "{{ item.inventory }}.{{ ad_domain }}"
+      User: "{{ hostvars[item.inventory].hardened_repo_user }}"
       Password: "{{ lab_secrets.veeam_repo_password }}"
     script: |
       param([string]$Name, [string]$User, [string]$Password)
@@ -60,18 +60,21 @@
               -SSHElevateToRoot -SSHTempCredentials | Out-Null
           $Ansible.Changed = $true
       }
+  loop: "{{ veeam_repos }}"
+  loop_control:
+    label: "{{ item.inventory }}"
   become: true
   no_log: true
 
-- name: Hardened repository (immutable, XFS fast clone)
+- name: Hardened repositories (immutable, XFS fast clone)
   ansible.windows.win_powershell:
     executable: "{{ veeam_pwsh }}"
     parameters:
-      Name: "{{ veeam_repo_name }}"
-      Server: "{{ veeam_repo_host }}"
-      Folder: "{{ hostvars[groups['hardened_repos'][0]].hardened_repo_path }}"
-      Days: "{{ veeam_repo_immutability_days }}"
-      Tasks: "{{ veeam_repo_max_tasks }}"
+      Name: "{{ item.name }}"
+      Server: "{{ item.inventory }}.{{ ad_domain }}"
+      Folder: "{{ hostvars[item.inventory].hardened_repo_path }}"
+      Days: "{{ item.days }}"
+      Tasks: "{{ item.tasks }}"
     script: |
       param([string]$Name, [string]$Server, [string]$Folder, [int]$Days, [int]$Tasks)
       $ErrorActionPreference = 'Stop'
@@ -85,6 +88,9 @@
               -LimitConcurrentJobs -MaxConcurrentJobs $Tasks | Out-Null
           $Ansible.Changed = $true
       }
+  loop: "{{ veeam_repos }}"
+  loop_control:
+    label: "{{ item.name }}"
   become: true
 
 - name: Verify the backup infrastructure

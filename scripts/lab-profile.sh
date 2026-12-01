@@ -20,18 +20,18 @@ declare -A PROFILE=(
   [core]="101 201"
   [cluster]="101 201 311 301 302"
   [backup]="101 201 311 301 302 211 322 321"
-  [dr]="101 102 201 202 211 311 322 321"
+  [dr]="101 102 201 202 211 311 322 323 321"
   [off]=""
   [ad-lab]="101 102 201 202 211 221 231"
   # Every lab VM of both repos: capacity evidence and health checks only, never RTO timings
   # (they would measure the swapping laptop, not the design).
-  [full]="101 102 201 202 211 221 311 301 302 322 321 231"
+  [full]="101 102 201 202 211 221 311 301 302 322 323 321 231"
 )
 # Every VM a profile may touch (both repos), in stop order: the reverse of their dependencies.
 # The Hyper-V nodes go one at a time: the first one drains its roles to the second, and when the
 # last node stops the cluster shuts its guests down (OfflineAction = Shutdown). Anything else on
 # the host is left alone.
-LAB_VMS="321 322 231 221 301 302 311 211 202 201 102 101"
+LAB_VMS="321 322 323 231 221 301 302 311 211 202 201 102 101"
 
 die() { echo "error: $*" >&2; exit 1; }
 [[ -r "${TOKEN_FILE}" ]] || die "token file ${TOKEN_FILE} not readable"
