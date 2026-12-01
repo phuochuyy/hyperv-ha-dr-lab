@@ -7,6 +7,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ### Added
 
+- Hardened repository time-shift lock (#29, ADR-0006):
+  - detection: profile switches and the release check stop on `retainLock` and warn at half the 24 h budget; the hardening test fails on it and on any mutable backup file;
+  - runbook `docs/runbooks/hardened-repo-time-lock.md`: lab power-off or clock attack, by comparing `moveTime` with the VM's power-off windows (they matched within minutes);
+  - `scripts/hardened-repo-time-lock.sh check|reset`: the reset needs `--i-verified-the-cause` and a clock within 1 s of NTP;
+  - `maxDeltaValueInSec` stays at the default.
 - Cluster-Aware Updating (#24, `docs/cau/`):
   - the CAU clustered role (role `cau`): monthly, pre/post health gates, `MaxFailedNodes 0`, prestaged computer object;
   - `playbooks/cau-run.yml` patches now;
@@ -29,6 +34,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ### Changed
 
+- hq-bkr01: qemu-guest-agent with `guest-exec`, `guest-file-*` and the SSH-key commands blocked. No silent root path for the hypervisor's admins; clean shutdown still works (#29).
 - Guests' Dynamic Memory floor 256 -> 512 MB, and `fwupd` masked in the guests: during a CAU drain, hq-app01 ran out of memory at the 256 MB floor and its HTTP service stalled for 35.5 s while ping answered. After the fix, the rehearsal measured a longest HTTP gap of 2.3 s.
 - WinRM HTTP 5985 opened between the Hyper-V nodes only, for CAU.
 - Ansible and the tests reach domain members as `CORP\Administrator`: Windows LAPS of the companion repo (#33, its ADR-0007) now owns the local Administrator of hq-fs01 and of the Hyper-V nodes. The WORKGROUP backup server keeps its local account; `hyperv_node` uses the template's local account only until the join. Verified by the full release check with LAPS and the CIS member baseline on the nodes: 8/8 suites.

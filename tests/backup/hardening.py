@@ -9,7 +9,8 @@ Probes hq-bkr01 from three places:
 Then it reads the repository's own state, and Veeam's view of it. Nothing is changed. The
 immutability of real restore points is proven by the ransomware drill (issue #9).
 
-Pass: Veeam's ports are open only to the hosts that use them; there is no SSH path for the
+Pass: Veeam's ports are open only to the hosts that use them; no time-shift lock and every backup
+file immutable (issue #29); the hypervisor's guest agent cannot run commands or touch files; there is no SSH path for the
 single-use account or root, and the Veeam server has no SSH at all; the account has no sudo and
 a locked password; Veeam stores no credentials for the repository; immutability is on for the
 designed period; the clock is in step with the firewall.
@@ -24,6 +25,8 @@ import sys
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
+import pve  # noqa: E402
+import repo_lock  # noqa: E402
 from remote import Win, secrets, ssh_key, ssh_password  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -111,6 +114,19 @@ def main(report_file: str) -> int:
     out = on_repo(SNTP)
     offset = float(out.splitlines()[-1])
     record(abs(offset) < 1, "clock in step with the firewall NTP (immutability expiry)", f"offset {offset:+.3f} s")
+    # Issue #29: the time-shift lock turns new backups mutable while the jobs only warn.
+    lk = repo_lock.state()
+    record(not lk.get("lock"), "no time-shift lock (immutability changes allowed)",
+           f"retainLock {'PRESENT' if lk.get('lock') else 'absent'}")
+    record(lk["used"] < 0.9, f"time-shift budget below 90% (lock at {repo_lock.LIMIT} s of clock jumps)",
+           f"moveTime {lk['move']} s = {100 * lk['used']:.0f}%")
+    record(lk.get("files", 0) > 0 and lk.get("mutable") == 0, "every backup file immutable (chattr +i)",
+           f"{lk.get('mutable')} mutable of {lk.get('files')}")
+    # The hypervisor's guest agent: no root command or file access, but still a clean shutdown.
+    ex = str(pve.api("POST", f"qemu/{repo_lock.REPO_VMID}/agent/exec", [("command", "id")]))
+    ping = pve.api("POST", f"qemu/{repo_lock.REPO_VMID}/agent/ping").get("data") is not None
+    record("has been disabled" in ex and ping, "hypervisor guest agent: exec refused, ping (shutdown path) kept",
+           ("exec disabled" if "has been disabled" in ex else ex[:60]) + f", ping {'ok' if ping else 'FAILED'}")
 
     v = dict(line.split("=", 1) for line in veeam.ps(VEEAM_VIEW).splitlines() if "=" in line)
     record(v.get("hardened") == "True", "Veeam: repository is a hardened repository", f"IsLinuxHardened {v.get('hardened')}")

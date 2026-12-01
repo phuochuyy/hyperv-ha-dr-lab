@@ -1,0 +1,14 @@
+# QEMU guest agent commands refused on the hardened repository (tasks/main.yml, issue #29).
+hardened_repo_qga_blocked:
+  - guest-exec
+  - guest-exec-status
+  - guest-file-open
+  - guest-file-close
+  - guest-file-read
+  - guest-file-write
+  - guest-file-seek
+  - guest-file-flush
+  - guest-set-user-password
+  - guest-ssh-add-authorized-keys
+  - guest-ssh-remove-authorized-keys
+  - guest-ssh-get-authorized-keys

@@ -49,6 +49,20 @@
     validate: sshd -t -f %s
   notify: Reload sshd
 
+# The QEMU guest agent lets whoever administers the hypervisor run commands as root, read and
+# write files and plant SSH keys - silently, past the SSH policy above (issue #29, ADR-0006).
+# Blocked; ping, info and shutdown stay, so Proxmox still shuts the VM down cleanly. The console
+# remains, and every console session is in the Proxmox task log.
+- name: Guest agent without exec, file and SSH-key commands
+  ansible.builtin.copy:
+    dest: /etc/qemu/qemu-ga.conf
+    mode: "0644"
+    content: |
+      # Managed by Ansible (role hardened_repo, issue #29): no command or file access from the hypervisor.
+      [general]
+      block-rpcs={{ hardened_repo_qga_blocked | join(',') }}
+  notify: Restart guest agent
+
 - name: Single-use account
   ansible.builtin.user:
     name: "{{ hardened_repo_user }}"
