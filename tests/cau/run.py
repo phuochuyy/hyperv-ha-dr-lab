@@ -12,19 +12,21 @@
    take the CSV offline under the guests), and the probe statistics: lost pings, the longest gap
    between replies, failed HTTP checks, and how many boot ids each guest served (1 = no reboot).
 
-Usage: run.py <report.md>        (scripts/cau-run.sh)
+Usage: run.py <report.md> [--analyse-only]        (scripts/cau-run.sh)
+       --analyse-only: report on the last run (CAU report, probe logs left on hq-san01), run nothing
 """
 import datetime
 import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 
 import yaml
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
-from remote import Win, secrets, ssh_key  # noqa: E402
+from remote import Win, ssh_key  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..", "..")
@@ -55,24 +57,43 @@ def guests() -> list[dict]:
 
 
 def node_ps(script: str, timeout: int = 300) -> str:
-    """Run on the first node that answers; the CAU cmdlets get explicit credentials (no double hop)."""
-    cred = ("$c = New-Object PSCredential('CORP\\Administrator', (ConvertTo-SecureString "
-            f"'{secrets()['admin_password']}' -AsPlainText -Force)); ")
-    last = None
+    """Run on the first node that answers (the other one may be rebooting).
+
+    No -Credential for the CAU cmdlets: with it, CAU starts an internal PowerShell process as that
+    user, which a WinRM (network) logon may not do - "Could not initialize internal Windows
+    PowerShell ... Access is denied" (measured). The session's own identity is enough.
+    """
+    errors = []
     for name, ip in NODES.items():
         try:
-            return Win(name, ip, timeout=timeout).ps(cred + script)
+            return Win(name, ip, timeout=timeout).ps(script)
         except Exception as e:  # noqa: BLE001 - a rebooting node; try the other
-            last = e
-    raise RuntimeError(f"no node answered: {last}")
+            errors.append(f"{name}: {str(e)[-300:]}")
+    raise RuntimeError("no node answered: " + " | ".join(errors))
 
 
-def builds() -> dict:
-    out = {}
-    for name, ip in NODES.items():
-        out[name] = Win(name, ip).ps("$v = Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion'; "
-                                     "\"$($v.CurrentBuild).$($v.UBR)\"")
-    return out
+def become_ps(script: str, timeout: int = 1800) -> str:
+    """PowerShell on the first node that answers, through Ansible with become (runas): a logon WITH
+    credentials. Get-CauReport and a multi-node Test-Cluster reach the other node and return
+    nothing or fail from a plain WinRM/NTLM session (double hop, measured). The script's output
+    goes to a file on the node, read back over plain WinRM (a local file: no hop)."""
+    out_file = "C:\\ProgramData\\CAU\\harness-out.txt"
+    wrapped = f"& {{\n{script}\n}} | Out-String -Width 4096 | Set-Content -Path '{out_file}' -Encoding UTF8"
+    with tempfile.NamedTemporaryFile("w", suffix=".ps1", delete=False) as fh:
+        fh.write(wrapped)
+    env = dict(os.environ, ANSIBLE_CONFIG=os.path.join(ROOT, "ansible", "ansible.cfg"))
+    errors = []
+    try:
+        for name, ip in NODES.items():
+            r = subprocess.run(["ansible", "-i", "inventory", name, "-b", "-m", "ansible.windows.win_powershell",
+                                "-a", f"script={{{{ lookup('file', '{fh.name}') }}}}"],
+                               cwd=os.path.join(ROOT, "ansible"), env=env, capture_output=True, text=True, timeout=timeout)
+            if r.returncode == 0:
+                return Win(name, ip).ps(f"Get-Content -Raw -Path '{out_file}'").strip()
+            errors.append(f"{name}: {r.stdout[-300:]}")
+        raise RuntimeError("no node ran the script: " + " | ".join(errors))
+    finally:
+        os.unlink(fh.name)
 
 
 def analyse(log: str) -> dict:
@@ -96,7 +117,7 @@ def analyse(log: str) -> dict:
             "http_failed": sum(1 for r in rows if not r[2]), "http_gap": longest_gap(https), "boot_ids": boots}
 
 
-def main(report_file: str) -> int:
+def main(report_file: str, analyse_only: bool = False) -> int:
     rows, failures = [], 0
     started = time.time()
 
@@ -107,72 +128,80 @@ def main(report_file: str) -> int:
         print(f"    [{'PASS' if ok else 'FAIL'}] {area}: {check} - {value}", flush=True)
 
     gs = guests()
-    print("--- before", flush=True)
-    before = builds()
-    boot_before = {}
-    for g in gs:
-        rc, out = ssh_key(PROBE, f"curl -s -m 5 http://{g['ip']}:{PORT}/")
-        boot_before[g["name"]] = out.split(" ")[1] if rc == 0 and " " in out else ""
-        record(bool(boot_before[g["name"]]), g["name"], "health page answers before the run", out[:80])
-    role = node_ps(f"(Get-CauClusterRole -ClusterName {CLUSTER} -Credential $c | Where-Object Name -in "
-                   "'PreUpdateScript','PostUpdateScript','MaxFailedNodes' | ForEach-Object { \"$($_.Name)=$($_.Value)\" }) -join '; '")
-    record("cau-pre-update.ps1" in role and "cau-post-update.ps1" in role, "cau", "CAU role with the health gates", role)
+    if not analyse_only:
+        print("--- before", flush=True)
+        for g in gs:
+            rc, out = ssh_key(PROBE, f"curl -s -m 5 http://{g['ip']}:{PORT}/")
+            record(rc == 0 and " " in out, g["name"], "health page answers before the run", out[:80])
+        role = node_ps(f"(Get-CauClusterRole -ClusterName {CLUSTER} | Where-Object Name -in "
+                       "'PreUpdateScript','PostUpdateScript','MaxFailedNodes' | ForEach-Object { \"$($_.Name)=$($_.Value)\" }) -join '; '")
+        record("cau-pre-update.ps1" in role and "cau-post-update.ps1" in role, "cau", "CAU role with the health gates", role)
 
-    print("--- probes", flush=True)
-    ssh_key(PROBE, f"rm -f {STOP}")
-    for g in gs:
-        ssh_key(PROBE, f"cat > /tmp/cau-probe.sh <<'EOF'\n{PROBE_SH.replace('{stop}', STOP).replace('{port}', str(PORT))}\nEOF\n"
-                       f"setsid nohup bash /tmp/cau-probe.sh {g['ip']} >/dev/null 2>&1 < /dev/null &")
-    time.sleep(5)
+        print("--- probes", flush=True)
+        ssh_key(PROBE, f"rm -f {STOP}")
+        for g in gs:
+            ssh_key(PROBE, f"cat > /tmp/cau-probe.sh <<'EOF'\n{PROBE_SH.replace('{stop}', STOP).replace('{port}', str(PORT))}\nEOF\n"
+                           f"setsid nohup bash /tmp/cau-probe.sh {g['ip']} >/dev/null 2>&1 < /dev/null &")
+        time.sleep(5)
 
-    print("--- CAU run (self-updating role, now)", flush=True)
-    t0 = time.time()
-    try:
-        node_ps(f"Invoke-CauRun -ClusterName {CLUSTER} -ForceSelfUpdate -Credential $c -Force | Out-Null")
-        seen_running, last = False, ""
-        while time.time() - t0 < RUN_LIMIT:
-            time.sleep(60)
-            try:
-                st = node_ps(f"$r = Get-CauRun -ClusterName {CLUSTER} -Credential $c; "
-                             "if ($r -eq 'RunNotInProgress' -or -not $r) { 'done' } else { "
-                             "\"running: $($r.CurrentOrchestrator) $(($r.NodeStatusNotifications | Select-Object -Last 1 | "
-                             "ForEach-Object { $_.Node + ' ' + $_.Status }))\" }")
-            except Exception as e:  # noqa: BLE001
-                st = f"poll failed: {str(e)[:80]}"
-            if st != last:
-                print(f"    +{(time.time() - t0) / 60:.0f} min {st}", flush=True)
-                last = st
-            seen_running |= st.startswith("running")
-            if st == "done" and (seen_running or time.time() - t0 > 600):
-                break
-        run_min = (time.time() - t0) / 60
-    finally:
-        ssh_key(PROBE, f"touch {STOP}")
-        time.sleep(3)
+        print("--- CAU run (self-updating role, now)", flush=True)
+        t0 = time.time()
+        try:
+            # Triggered by the operator playbook (become: credentials for the node validation).
+            trig = subprocess.run([os.path.join(ROOT, "scripts", "ansible.sh"), "playbooks/cau-run.yml"],
+                                  capture_output=True, text=True, timeout=900)
+            if trig.returncode:
+                raise RuntimeError(f"playbooks/cau-run.yml failed: {trig.stdout[-800:]}")
+            seen_running, last = False, ""
+            while time.time() - t0 < RUN_LIMIT:
+                time.sleep(60)
+                try:
+                    st = node_ps(f"$r = Get-CauRun -ClusterName {CLUSTER} -WarningAction SilentlyContinue; "
+                                 "if ($r -eq 'RunNotInProgress' -or -not $r) { 'done' } else { "
+                                 "\"running: orchestrated from $($r.CurrentOrchestrator)\" }")
+                except Exception as e:  # noqa: BLE001
+                    st = f"poll failed: {str(e)[:80]}"
+                if st != last:
+                    print(f"    +{(time.time() - t0) / 60:.0f} min {st}", flush=True)
+                    last = st
+                seen_running |= st.startswith("running")
+                if st == "done" and (seen_running or time.time() - t0 > 600):
+                    break
+        finally:
+            ssh_key(PROBE, f"touch {STOP}")
+            time.sleep(3)
 
     print("--- after", flush=True)
-    rep = json.loads(node_ps(
-        f"$r = Get-CauReport -ClusterName {CLUSTER} -Last -Detailed -Credential $c; "
-        "@{ status = \"$($r.ClusterResult.Status)\"; start = \"$($r.ClusterResult.StartTimestamp)\"; nodes = @($r.ClusterResult.NodeResults | "
-        "ForEach-Object { @{ node = $_.Node; status = \"$($_.Status)\"; updates = @($_.UpdateResults | ForEach-Object { "
-        "\"$($_.UpdateTitle) [$($_.ResultCode)]\" }) } }) } | ConvertTo-Json -Depth 5 -Compress"))
-    record(rep["status"] in ("Succeeded",), "cau", "run result", f"{rep['status']} (started {rep['start']}, {run_min:.0f} min)")
-    after = builds()
+    rep = json.loads(become_ps(
+        f"$r = Get-CauReport -ClusterName {CLUSTER} -Last -Detailed\n"
+        "@{ status = \"$($r.ClusterResult.Status)\"; start = \"$($r.ClusterResult.StartTimestamp)\";\n"
+        "   duration = \"$($r.ClusterResult.RunDuration)\"; nodes = @($r.ClusterResult.NodeResults | ForEach-Object {\n"
+        "   @{ node = \"$($_.Node)\"; status = \"$($_.Status)\"; ok = $_.NumberOfSucceededUpdates; failed = $_.NumberOfFailedUpdates;\n"
+        "      before = ($_.OSBuildBeforeUpdate -replace ';UBR:', '.' -replace '^(\\d+)\\.\\d+\\.', '$1.');\n"
+        "      after = ($_.OSBuildAfterUpdate -replace ';UBR:', '.' -replace '^(\\d+)\\.\\d+\\.', '$1.');\n"
+        "      suspended = \"$($_.NodeSuspendedDuration)\"; boot = \"$($_.NodeRebootResult.BootType)\";\n"
+        "      updates = @($_.InstallResults | ForEach-Object { \"$($_.UpdateTitle) [$($_.UpdateResultCode)]\" }) } }) } |\n"
+        "ConvertTo-Json -Depth 5 -Compress"))
+    record(rep["status"] == "Succeeded", "cau", "Updating Run result",
+           f"{rep['status']}, started {rep['start']} UTC, took {rep['duration'].split('.')[0]}")
     for n in NODES:
-        nr = next((x for x in rep["nodes"] if x["node"].lower().startswith(n)), {"status": "?", "updates": []})
-        record(nr["status"] in ("Succeeded",), n, f"node result: {len(nr['updates'])} update(s)",
-               f"{nr['status']}; build {before[n]} -> {after[n]}")
-        for u in nr["updates"]:
-            print(f"      {u}", flush=True)
-    gates = node_ps("Get-Content C:\\ProgramData\\CAU\\gates.log -Tail 4 -ErrorAction SilentlyContinue")
-    record("FAIL" not in gates and gates.count(" OK") >= 2, "cau", "health gates passed on each node",
-           gates.replace("\r\n", " / ")[-200:])
-    val = node_ps(
+        nr = next((x for x in rep["nodes"] if x["node"].lower() == n), None)
+        if not nr:
+            record(False, n, "node in the CAU report", "missing")
+            continue
+        record(nr["status"] == "Succeeded" and not nr["failed"], n, f"patched: {nr['ok']} update(s), {nr['failed']} failed",
+               f"build {nr['before']} -> {nr['after']}; suspended (drained) {nr['suspended'].split('.')[0]}; {nr['boot']}")
+    for n, ip in NODES.items():
+        gates = Win(n, ip).ps("Get-Content C:\\ProgramData\\CAU\\gates.log -Tail 2 -ErrorAction SilentlyContinue")
+        last2 = [x for x in gates.splitlines() if x.strip()][-2:]
+        record(len(last2) == 2 and all(x.split()[1] in ("pre", "post") and x.rstrip().endswith("OK") for x in last2), n,
+               "health gates before and after its update", " / ".join(x.split(" ", 1)[1] for x in last2))
+    val = become_ps(
         "$r = Test-Cluster -Include 'Inventory','Network','System Configuration','Hyper-V Configuration' "
-        "-ReportName C:\\ProgramData\\CAU\\validation-after-cau -WarningAction SilentlyContinue; "
-        "$t = (Get-Content $r.FullName -Raw) -replace '<[^>]+>', ' ' -replace '\\s+', ' '; "
+        "-ReportName C:\\ProgramData\\CAU\\validation-after-cau -WarningAction SilentlyContinue\n"
+        "$t = (Get-Content $r.FullName -Raw) -replace '<[^>]+>', ' ' -replace '\\s+', ' '\n"
         "([regex]::Matches($t, '(Hyper-V Configuration|Inventory|Network|System Configuration) (Success|Warning|Failed|Canceled)') "
-        "| ForEach-Object { $_.Value } | Select-Object -Unique) -join ', '", timeout=900)
+        "| ForEach-Object { $_.Value } | Select-Object -Unique) -join ', '")
     record(bool(val) and "Failed" not in val and "Canceled" not in val, "cluster",
            "validation after the run (Storage excluded: it would take the CSV offline)", val)
 
@@ -182,8 +211,8 @@ def main(report_file: str) -> int:
         if not a.get("checks"):
             record(False, g["name"], "probe data", "none")
             continue
-        record(a["boot_ids"] == [boot_before[g["name"]]], g["name"], "no reboot during the run (one boot id served)",
-               f"{len(a['boot_ids'])} boot id(s)")
+        record(len(a["boot_ids"]) == 1, g["name"], "no reboot during the run (one boot id served)",
+               f"{len(a['boot_ids'])} boot id(s): {', '.join(b[:8] for b in a['boot_ids'])}")
         record(a["http_gap"] <= MAX_HTTP_GAP, g["name"], f"HTTP never down longer than {MAX_HTTP_GAP:.0f} s",
                f"{a['checks']} checks over {a['duration'] / 60:.0f} min; {a['http_failed']} failed; longest gap {a['http_gap']:.1f} s")
         record(True, g["name"], "ping", f"{a['ping_lost']} lost of {a['checks']}; longest gap {a['ping_gap']:.1f} s")
@@ -208,6 +237,7 @@ def main(report_file: str) -> int:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    args = [a for a in sys.argv[1:] if a != "--analyse-only"]
+    if len(args) != 1:
         sys.exit(__doc__)
-    sys.exit(main(sys.argv[1]))
+    sys.exit(main(args[0], analyse_only="--analyse-only" in sys.argv))

@@ -1,0 +1,25 @@
+# Patch the cluster now (issue #24): the CAU clustered role starts an Updating Run at once, with
+# the same options and health gates as its monthly schedule. The run happens inside the cluster;
+# this play only triggers it. Measured run with availability probes: scripts/cau-run.sh.
+#
+# become: the trigger validates every node over PowerShell remoting, which needs credentials in
+# the session (a WinRM/NTLM logon has none - double hop: Test-CauSetup fails rules 3, 5, 6, 17
+# without them, passes with them). Not -Credential either: CAU then starts an internal PowerShell
+# process as that user, which a network logon may not do ("Access is denied").
+# Run: scripts/ansible.sh playbooks/cau-run.yml
+- name: Start a CAU Updating Run now
+  hosts: hyperv_nodes
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Invoke-CauRun on the self-updating role
+      ansible.windows.win_powershell:
+        parameters:
+          Cluster: "{{ cluster_name }}"
+        script: |
+          param([string]$Cluster)
+          $ErrorActionPreference = 'Stop'
+          if ((Get-CauRun -ClusterName $Cluster) -ne 'RunNotInProgress') { $Ansible.Changed = $false; return 'already running' }
+          Invoke-CauRun -ClusterName $Cluster -ForceSelfUpdate -Force | Out-Null
+          'started'
+      when: inventory_hostname == ansible_play_hosts[0] # one trigger, from the first node that answers
