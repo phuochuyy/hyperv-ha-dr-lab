@@ -5,6 +5,11 @@
 # Taking a VM role offline also takes its "Virtual Machine Configuration" resource offline, and the
 # node then unregisters the VM (Get-VM no longer sees it). So: stop the role, bring only the
 # configuration resource back, change the memory, start the role. The guest is down for one reboot.
+#
+# A role re-created by a Veeam restore has the default OfflineAction = 1 (Save): stopping it would
+# save the VM, and a saved VM's memory cannot be changed (InvalidState). So the role is switched to
+# OfflineAction = 2 (shut down) first, and a VM already left in the Saved state has that state
+# discarded (the guest is idle; it boots fresh with the new memory).
 - name: Guests owned by this node get the inventory's Dynamic Memory
   become: true
   ansible.windows.win_powershell:
@@ -22,9 +27,14 @@
       $mem = Get-VMMemory -VMName $g.name
       if ($mem.DynamicMemoryEnabled -and $mem.Startup -eq $want.Startup -and
           $mem.Minimum -eq $want.Minimum -and $mem.Maximum -eq $want.Maximum) { return }
+      $vmRes = $grp | Get-ClusterResource | Where-Object ResourceType -eq 'Virtual Machine'
+      if (($vmRes | Get-ClusterParameter -Name OfflineAction).Value -ne 2) {
+          $vmRes | Set-ClusterParameter -Name OfflineAction -Value 2
+      }
       Stop-ClusterGroup -Name $g.name | Out-Null
       $grp | Get-ClusterResource | Where-Object ResourceType -eq 'Virtual Machine Configuration' |
           Start-ClusterResource | Out-Null
+      if ((Get-VM -Name $g.name).State -eq 'Saved') { Remove-VMSavedState -VMName $g.name }
       Set-VMMemory -VMName $g.name -DynamicMemoryEnabled $true -StartupBytes $want.Startup `
           -MinimumBytes $want.Minimum -MaximumBytes $want.Maximum
       Start-ClusterGroup -Name $g.name | Out-Null
