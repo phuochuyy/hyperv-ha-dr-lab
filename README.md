@@ -27,7 +27,7 @@ Design: [architecture, networks, storage, cluster, backup, RAM budget](docs/arch
 
 | Test | What it proves | Result | Report |
 | --- | --- | --- | --- |
-| `scripts/storage-path-test.sh` | Each iSCSI fabric unplugged in turn during verified write-through I/O: no I/O error, failover stall under the guests' disk timeout | 9/9 | [path-failover-report](docs/storage/path-failover-report.md) |
+| `scripts/storage-path-test.sh` | CHAP enforced (wrong secret and no CHAP refused); each iSCSI fabric unplugged in turn during verified write-through I/O: no I/O error, failover stall under the guests' disk timeout | 11/11 | [path-failover-report](docs/storage/path-failover-report.md) |
 | `scripts/cluster-report.sh` | Test-Cluster validation (the gate before the cluster was created) and the live cluster state | no failed category | [validation-report](docs/cluster/validation-report.md) |
 | `scripts/cluster-failover-test.sh` | Live migration of every guest under continuous ping, then a hard power-off of a node: detection, failover, RTO, failback | 20/20 | [failover-test-report](docs/cluster/failover-test-report.md) |
 | `scripts/cau-run.sh` | A CAU patch run (or `--force-drain` rehearsal) under ping and HTTP probes on every guest: node results, builds, gates, validation, longest outage, no guest reboot | patch run 11/12, rehearsal after the fix 14/14 | [run-report](docs/cau/run-report.md), [rehearsal-report](docs/cau/rehearsal-report.md) |

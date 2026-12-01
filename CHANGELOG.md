@@ -7,6 +7,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ### Added
 
+- `storage-path-test.sh` proves CHAP is enforced: a login with a wrong secret (*Authentication Failure*) and one without CHAP (*Target Error*) are refused. targetcli's "(NOT AUTHENTICATED)" on every session only means no mutual CHAP (backlog #34).
 - Hardened repository time-shift lock (#29, ADR-0006):
   - detection: profile switches and the release check stop on `retainLock` and warn at half the 24 h budget; the hardening test fails on it and on any mutable backup file;
   - runbook `docs/runbooks/hardened-repo-time-lock.md`: lab power-off or clock attack, by comparing `moveTime` with the VM's power-off windows (they matched within minutes);
