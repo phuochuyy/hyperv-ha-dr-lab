@@ -45,7 +45,7 @@ __pycache__/
 *.pyc
 
 # Ansible collections installed from ansible/requirements.yml
-ansible/collections/
+ansible/collections
 ansible/.ansible/
 
 # Veeam installers and other vendor media never live in git
