@@ -1,5 +1,22 @@
 # A Windows Server Core clone becomes a Hyper-V cluster node: named adapters, storage and live
 # migration addresses, roles, domain membership, the VM switch. Pitfalls: README.md.
+
+# group_vars connect as CORP\Administrator, because Windows LAPS owns the local Administrator of a
+# joined member (enterprise-ad-network-lab #33). A fresh clone only knows the template's local
+# account: use it until the join, then switch back.
+- name: Probe the domain identity
+  ansible.windows.win_ping:
+  ignore_unreachable: true
+  register: hyperv_node_probe
+
+- name: Not joined yet - use the template's local Administrator until the join
+  when: hyperv_node_probe.unreachable | default(false)
+  block:
+    - name: Switch to the local account
+      ansible.builtin.set_fact:
+        ansible_user: Administrator
+    - name: Reconnect
+      ansible.builtin.meta: reset_connection
 - name: Name the adapters by MAC (enumeration order is not stable across clones)
   ansible.windows.win_powershell:
     parameters:
@@ -63,6 +80,17 @@
     domain_ou_path: "{{ ad_ou }},{{ ad_domain_dn }}"
     state: domain
     reboot: true
+
+- name: Joined - back to the domain identity
+  when: hyperv_node_probe.unreachable | default(false)
+  block:
+    - name: Switch to CORP\Administrator
+      ansible.builtin.set_fact:
+        ansible_user: "{{ ad_netbios }}\\Administrator"
+    - name: Reconnect
+      ansible.builtin.meta: reset_connection
+    - name: The domain identity works
+      ansible.windows.win_ping:
 
 - name: External switch for the nested guests, on the VM adapter only
   ansible.windows.win_powershell:

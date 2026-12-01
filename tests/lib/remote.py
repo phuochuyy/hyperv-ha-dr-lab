@@ -25,12 +25,19 @@ def secrets() -> dict:
         return json.load(fh)
 
 
+# Hosts outside the domain (ADR-0004: the backup server must not fall with the domain it protects).
+WORKGROUP = {"hq-bkp01"}
+
+
 class Win:
-    """PowerShell on a Windows host as the (domain) Administrator, WinRM HTTPS + NTLM."""
+    """PowerShell on a Windows host, WinRM HTTPS + NTLM: as the domain Administrator on domain members
+    (Windows LAPS owns their local Administrator, enterprise-ad-network-lab #33), as the local one on
+    the WORKGROUP hosts."""
 
     def __init__(self, name: str, ip: str, timeout: int = 120):
         self.name, self.ip = name, ip
-        self.session = winrm.Session(f"https://{ip}:5986/wsman", auth=("Administrator", secrets()["admin_password"]),
+        user = "Administrator" if name in WORKGROUP else "CORP\\Administrator"
+        self.session = winrm.Session(f"https://{ip}:5986/wsman", auth=(user, secrets()["admin_password"]),
                                      transport="ntlm", server_cert_validation="ignore",
                                      operation_timeout_sec=timeout, read_timeout_sec=timeout + 30)
 

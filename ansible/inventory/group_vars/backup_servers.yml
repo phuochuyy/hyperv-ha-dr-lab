@@ -2,6 +2,7 @@
 # not fall with the domain it protects, so no domain account can log on to it. Local
 # Administrator over WinRM; become (runas, same account) for the installer, which needs an
 # interactive-style logon.
+ansible_user: Administrator # local: no domain account can log on here
 ansible_become_method: runas
 ansible_become_user: Administrator
 ansible_become_password: "{{ lab_secrets.admin_password }}"

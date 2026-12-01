@@ -7,6 +7,9 @@ ansible_winrm_transport: ntlm
 ansible_winrm_server_cert_validation: ignore
 ansible_winrm_operation_timeout_sec: 120
 ansible_winrm_read_timeout_sec: 150
-# Local Administrator from the template; on the DCs it becomes the domain's Administrator.
-ansible_user: Administrator
+# The DOMAIN Administrator: Windows LAPS (enterprise-ad-network-lab #33, its ADR-0007) owns the
+# password of the built-in local Administrator of every domain member. Exceptions: the WORKGROUP
+# backup server (group_vars/backup_servers.yml), and a Hyper-V node before its join (role
+# hyperv_node falls back to the template's local account).
+ansible_user: "{{ ad_netbios }}\\Administrator"
 ansible_password: "{{ lab_secrets.admin_password }}"
