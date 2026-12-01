@@ -13,6 +13,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
   - `test-all.sh` records host memory, reports it in `docs/capacity/test-all.md` and logs the memory pressure before each suite.
 - Ballooning floors: hq-bkp01 5120 MB, hq-bkr01 1024 MB.
 - Hyper-V Dynamic Memory for hq-app01 and hq-app02 (256-1024 MB), converted in place on the owning node and verified.
+- Capacity reports from the zram A/B in `docs/capacity/`.
+
+### Fixed
+
+- Dynamic Memory conversion of a role re-created by a Veeam restore. The role came back with OfflineAction = Save, so stopping it saved the VM and `Set-VMMemory` failed with InvalidState.
+- hq-bkp01 no longer balloons: at a 5 GB floor, the Veeam server starved a job thread for 15 min.
+- `capacity-run.sh` printed an empty start time.
 
 ### Changed
 
