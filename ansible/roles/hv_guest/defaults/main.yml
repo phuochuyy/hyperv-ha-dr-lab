@@ -1,0 +1,2 @@
+# Port of the guest health page (tasks/main.yml), probed by tests/cau.
+hv_guest_health_port: 8080

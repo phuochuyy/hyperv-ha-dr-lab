@@ -24,3 +24,39 @@
     state: started
     enabled: true
   loop: [hv-vss-daemon, hv-kvp-daemon]
+
+# The workload the availability tests watch (issue #24, CAU): a tiny HTTP service whose page
+# names the guest and its boot, so a probe sees both "it answers" and "it did not reboot".
+# Python's http.server from the image, run by systemd as an unprivileged dynamic user.
+- name: Health page directory
+  ansible.builtin.file:
+    path: /srv/health
+    state: directory
+    mode: "0755"
+
+- name: Health page writer (hostname and boot id, refreshed at every start)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/guest-health.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Guest health page on :{{ hv_guest_health_port }} (availability tests)
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      ExecStartPre=+/bin/sh -c 'printf "%%s %%s\n" "$(hostname)" "$(cat /proc/sys/kernel/random/boot_id)" > /srv/health/index.html'
+      ExecStart=/usr/bin/python3 -m http.server {{ hv_guest_health_port }} --directory /srv/health --bind 0.0.0.0
+      DynamicUser=yes
+      Restart=always
+
+      [Install]
+      WantedBy=multi-user.target
+  notify: Restart guest health
+
+- name: Health page served
+  ansible.builtin.systemd_service:
+    name: guest-health
+    state: started
+    enabled: true
+    daemon_reload: true
