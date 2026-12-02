@@ -14,7 +14,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
   - DR drill `dr-drill.sh offsite`, "HQ repository lost": hq-bkr01 powered off hard, the off-site copy attacked from the Veeam server, a folder restored from Branch across the WAN;
   - the hardening test and the time-shift lock tooling cover both repositories; `hardened-repo-time-lock.sh check [REPO]`, `reset REPO ...`;
   - profiles `dr` and `full` include br-bkr01.
-  - measured: first copy 20.8 GB, 157-163 Mbit/s (two tasks), 108 Mbit/s (one task); drill 12/12, copy lag 524 s, RTO 128 s.
+  - measured: first copy 20.8 GB, 157-163 Mbit/s (two tasks), 108 Mbit/s (one task); drill 12/12, copy lag 565 s, RTO 90 s.
 - `storage-path-test.sh` proves CHAP is enforced: a login with a wrong secret (*Authentication Failure*) and one without CHAP (*Target Error*) are refused. targetcli's "(NOT AUTHENTICATED)" on every session only means no mutual CHAP (backlog #34).
 - Hardened repository time-shift lock (#29, ADR-0006):
   - detection: profile switches and the release check stop on `retainLock` and warn at half the 24 h budget; the hardening test fails on it and on any mutable backup file;

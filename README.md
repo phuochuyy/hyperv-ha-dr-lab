@@ -59,7 +59,7 @@ table is regenerated from the reports. The targets, the method and the limits ar
 | --- | --- | --- | --- | --- |
 | [Deleted files on a share](docs/dr/files-report.md) | ✅ 8/8 | 48 s (15 min) | 4 min 15 s (24 h) | 2026-12-02 |
 | [Ransomware on a share, Veeam server compromised](docs/dr/ransomware-report.md) | ✅ 13/13 | 82 s (1 h) | 4 min 14 s (24 h) | 2026-12-02 |
-| [HQ backup repository lost](docs/dr/offsite-report.md) | ✅ 12/12 | 2 min 08 s (1 h) | 13 min 13 s (24 h + copy lag) | 2026-12-02 |
+| [HQ backup repository lost](docs/dr/offsite-report.md) | ✅ 12/12 | 90 s (1 h) | 13 min 52 s (24 h + copy lag) | 2026-12-02 |
 | [Failed domain controller (non-authoritative restore)](docs/dr/dc-report.md) | ✅ 21/21 | 6 min 16 s (1 h) | 4 min 22 s (AD data 0, image 24 h) | 2026-12-02 |
 
 <!-- dr-table:end -->
