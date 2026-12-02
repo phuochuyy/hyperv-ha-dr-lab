@@ -1,0 +1,9 @@
+# br-bkr01: the off-site hardened repository at Branch (issue #25). Same role as hq-bkr01; what
+# differs is its site.
+# Its clock follows the Branch firewall's NTP (hq-fw01's peer), not a DC - see group_vars.
+hardened_repo_ntp: 172.17.20.1 # br-fw01
+# Only the copy job writes here: the Veeam server and the source repository's Data Mover, both at
+# HQ, through the tunnel (companion repo: the only firewall rule to this host, shaped to 200 Mbit/s).
+hardened_repo_data_clients:
+  - 172.16.20.51 # hq-bkp01
+  - 172.16.20.52 # hq-bkr01

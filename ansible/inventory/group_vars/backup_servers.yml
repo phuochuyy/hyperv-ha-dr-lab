@@ -54,10 +54,19 @@ veeam_hv_account_ou: "OU=Service Accounts,OU=CORP,{{ ad_domain_dn }}"
 # Backup infrastructure in Veeam (role veeam_server, configure.yml).
 veeam_pwsh: C:\Program Files\PowerShell\7\pwsh.exe # Veeam 13's PowerShell module needs PowerShell 7
 veeam_hv_cluster: "hq-hvc01.{{ ad_domain }}"
-veeam_repo_host: "hq-bkr01.{{ ad_domain }}"
-veeam_repo_name: hq-bkr01 hardened
-veeam_repo_immutability_days: 7
-veeam_repo_max_tasks: 2
+# Hardened repositories (role hardened_repo), each added with single-use credentials. The first is
+# the primary, where every backup job writes; br-bkr01 is the off-site copy at Branch (#25): the
+# "1 off-site" of 3-2-1-1-0, immutable for longer than the primary.
+# br-bkr01 takes one task at a time: the copy is WAN-bound (one 150 Mbit/s throttle for the whole
+# flow), so a second task adds no speed, but each copy task runs a Data Mover on hq-bkr01 too. With
+# two, hq-bkr01 at its 1 GB ballooning floor killed one by OOM (measured, first copy in `full`).
+veeam_repos:
+  - { inventory: hq-bkr01, name: hq-bkr01 hardened, days: 7, tasks: 2 }
+  - { inventory: br-bkr01, name: br-bkr01 off-site, days: 14, tasks: 1 }
+veeam_repo_host: "{{ veeam_repos[0].inventory }}.{{ ad_domain }}"
+veeam_repo_name: "{{ veeam_repos[0].name }}"
+veeam_repo_immutability_days: "{{ veeam_repos[0].days }}"
+veeam_repo_max_tasks: "{{ veeam_repos[0].tasks }}"
 
 # Veeam Agent for the servers that are not Hyper-V guests (Proxmox VMs of the companion repo).
 # Deployment account: local admin on those servers. On a DC that means the domain's BUILTIN
@@ -73,6 +82,23 @@ veeam_hv_job:
   vms: "{{ cluster_guests | map(attribute='name') | list }}"
   at: "22:00"
 veeam_protection_group: Servers (Veeam Agent)
+
+# Off-site copy (#25): every new restore point of every job is copied to br-bkr01 as soon as it
+# exists (immediate mode), still encrypted, 7 points kept. Veeam throttles its own traffic to
+# Branch below the firewall's 200 Mbit/s shaper (companion repo), which is the backstop.
+veeam_copy_job:
+  name: COPY off-site br-bkr01
+  target: br-bkr01 off-site
+  restore_points: 7
+  # GFS (required by Veeam for a copy into an immutable repository): weekly fulls kept 4 weeks and
+  # monthly fulls kept 3 months - the off-site copy also goes further back than the primary.
+  gfs_weeks: 4
+  gfs_months: 3
+veeam_traffic_rule:
+  name: Off-site copy to Branch (WAN)
+  source: [172.16.20.51, 172.16.20.52] # hq-bkp01 .. hq-bkr01
+  target: [172.17.20.52, 172.17.20.52] # br-bkr01
+  mbps: 150
 veeam_agent_jobs:
   - { name: AGENT hq-dc01, host: hq-dc01, at: "22:30" } # entire computer, AD application-aware
   - { name: AGENT hq-fs01, host: hq-fs01, at: "23:00" } # entire computer, file-level restore

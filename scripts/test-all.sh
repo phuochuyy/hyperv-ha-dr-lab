@@ -3,8 +3,9 @@
 # report. Switches the RAM profile per phase (scripts/lab-profile.sh):
 #   cluster - storage path failover, cluster validation report, cluster failover (hard node power-off),
 #             CAU rehearsal (each node drained and rebooted under ping and HTTP probes)
-#   backup  - hardened repository probes, restore test (full VM and file-level restore)
-#   dr      - the three DR drills (deleted files, ransomware, failed DC)
+#   backup  - restore test (full VM and file-level restore)
+#   dr      - hardened repository probes (both repositories: br-bkr01 runs in this profile only),
+#             the four DR drills (deleted files, ransomware, HQ repository lost, failed DC)
 # Takes about 100 min and is disruptive: a node is powered off, hq-app01 is replaced by its restore,
 # hq-dc01 by its own. Exit code: number of failed suites (the memory guardrail counts as one).
 #
@@ -20,8 +21,8 @@ LAB_MEM="${LAB_MEM:-$(dirname "${ROOT}")/enterprise-ad-network-lab/scripts/host/
 STATE_DIR="${XDG_STATE_HOME:-${HOME}/.local/state}/lab"
 PHASES=(
   "cluster:storage-path-test.sh|cluster-report.sh|cluster-failover-test.sh|cau-run.sh --force-drain"
-  "backup:backup-hardening-test.sh|backup-restore-test.sh"
-  "dr:dr-drill.sh files|dr-drill.sh ransomware|dr-drill.sh dc"
+  "backup:backup-restore-test.sh"
+  "dr:backup-hardening-test.sh|dr-drill.sh files|dr-drill.sh ransomware|dr-drill.sh offsite|dr-drill.sh dc"
 )
 failed=0
 total=0

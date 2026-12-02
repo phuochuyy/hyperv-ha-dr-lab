@@ -1,0 +1,47 @@
+# DR drill: HQ backup repository lost
+
+The primary repository hq-bkr01 is powered off hard, as if its disks had failed; a project folder (`D:\Shares\IT\dr-drill-offsite`, 30 files) is deleted from hq-fs01, and the attacker who owns the Veeam server tries to delete the off-site copy too. The folder is restored from the copy at Branch (br-bkr01, immutable), read across the WAN.
+
+- Run: 2026-12-02 17:44 +07 - commit `5f2f700` - `scripts/dr-drill.sh offsite`
+- Result: **12/12 passed** in 980 s
+- **RTO: 90 s** - **RPO: 832 s**
+- Copy lag: the restore point reached Branch 565 s after it was written. Until then, losing HQ loses it too: the off-site RPO is the backup interval plus that lag.
+- The restore reads the backup across the WireGuard WAN, shaped to 200 Mbit/s by br-fw01 and throttled to 150 Mbit/s by Veeam's traffic rule (companion repo #50, this repo's backup_servers vars).
+
+## Timeline
+
+| Time | Event |
+| --- | --- |
+| 1 s | nightly backup: AGENT hq-fs01 -> hq-bkr01 |
+| 287 s | backup copy job 'COPY off-site br-bkr01' (immediate mode) sends the point to br-bkr01 |
+| 859 s | copy complete at Branch (565 s after the backup) |
+| 861 s | work continues: a file is written after the backup |
+| 866 s | FAILURE: hq-bkr01 powered off hard (primary repository lost), folder deleted (D:\Shares\IT\dr-drill-offsite) |
+| 877 s | ATTACK on the off-site copy from hq-bkp01 (attacker is its administrator) |
+| 910 s | attacker: copy job 'COPY off-site br-bkr01' disabled and stopped (Stopped) |
+| 910 s | attacker: Remove-VBRRestorePoint (off-site copy of P) -> accepted (no error) |
+| 910 s | attacker: Remove-VBRBackup -FromDisk (the whole off-site backup) -> accepted (no error) |
+| 926 s | INCIDENT RESPONSE: restore the folder from the off-site copy on br-bkr01 |
+| 956 s | folder verified |
+| 971 s | hq-bkr01 started again (SSH after 13 s) |
+| 979 s | copy job enabled again (True) |
+| 979 s | drill folder removed |
+
+## Checks
+
+| | Check | Observed |
+| --- | --- | --- |
+| ✅ | project folder seeded | 30 files in D:\Shares\IT\dr-drill-offsite |
+| ✅ | backup job 'AGENT hq-fs01' | Success in 269 s, restore point 2026-12-02T10:28:57.0000000Z |
+| ✅ | restore point copied to br-bkr01: copy session Success (copy lag < 30 min) | copy session Success after 565 s (1 task(s)), point at Branch: True |
+| ✅ | damage confirmed | folder absent; hq-bkr01 VM stopped, its Data Mover (6162) closed from hq-bkp01 |
+| ✅ | Veeam's deletion task refused the immutable off-site files (Task.DeleteBackup log) | Unable to delete 4 immutable backup files; 9 chains 'saved due to Immutability' |
+| ✅ | the off-site copy of P still in Veeam after the attack | 4/4 off-site points of hq-fs01 |
+| ✅ | root on br-bkr01: rename / open for writing every hq-fs01 backup file of the copy | 4 files: immutable 4, rename refused 4, write refused 4 |
+| ✅ | Veeam file-level restore from the off-site copy | restore point in 'br-bkr01 off-site', 30 files written |
+| ✅ | every file matches its original SHA-256 | 30/30 |
+| ✅ | the file written after the backup is lost (inside the RPO window) | 'written-after-backup.txt' absent - 832 s of work lost |
+| ✅ | RTO < 60 min | 90 s |
+| ✅ | hq-bkr01 back without a time-shift lock, every backup file immutable | retainLock absent, 0 mutable of 82; the power cut spent 502 s of its budget (82% used) |
+
+<!-- dr-summary: {"drill": "offsite", "title": "HQ backup repository lost", "passed": 12, "total": 12, "rto_s": 90, "rpo_s": 832, "run": "2026-12-02"} -->
