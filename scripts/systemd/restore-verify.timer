@@ -1,0 +1,11 @@
+# Weekly restore verification, Sunday 06:00, after the week's backups (issue #26).
+[Unit]
+Description=Weekly restore verification (hyperv-ha-dr-lab #26)
+
+[Timer]
+OnCalendar=Sun 06:00
+Persistent=true
+RandomizedDelaySec=15min
+
+[Install]
+WantedBy=timers.target

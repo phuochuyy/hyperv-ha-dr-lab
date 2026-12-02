@@ -52,8 +52,9 @@
     content: |
       [Unit]
       Description=Guest health page on :{{ hv_guest_health_port }} (availability tests)
-      After=network-online.target
-      Wants=network-online.target
+      # network.target, not network-online: it binds 0.0.0.0, and a restored copy booted with
+      # its NIC disconnected (restore verification, #26) would otherwise wait 2 min for a link.
+      After=network.target
 
       [Service]
       ExecStartPre=+/bin/sh -c 'printf "%%s %%s\n" "$(hostname)" "$(cat /proc/sys/kernel/random/boot_id)" > /srv/health/index.html'
@@ -68,6 +69,42 @@
 - name: Health page served
   ansible.builtin.systemd_service:
     name: guest-health
+    state: started
+    enabled: true
+    daemon_reload: true
+
+# Application health for the restore verification (issue #26, ADR-0007): the guest reports its
+# own HTTP check to the Hyper-V host through KVP, so a restored copy booted with its NIC
+# disconnected can be checked without a network path (and without an address clash with the
+# production guest).
+- name: KVP health beacon
+  ansible.builtin.copy:
+    src: guest-health-kvp.py
+    dest: /usr/local/sbin/guest-health-kvp
+    mode: "0755"
+  notify: Restart KVP health beacon
+
+- name: KVP health beacon unit
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/guest-health-kvp.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Report the guest health page to the Hyper-V host through KVP (restore verification)
+      After=guest-health.service hv-kvp-daemon.service
+
+      [Service]
+      ExecStart=/usr/local/sbin/guest-health-kvp
+      Restart=always
+      RestartSec=5
+
+      [Install]
+      WantedBy=multi-user.target
+  notify: Restart KVP health beacon
+
+- name: KVP health beacon running
+  ansible.builtin.systemd_service:
+    name: guest-health-kvp
     state: started
     enabled: true
     daemon_reload: true

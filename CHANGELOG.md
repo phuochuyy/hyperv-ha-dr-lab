@@ -7,6 +7,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ### Added
 
+- Automated restore verification (#26, ADR-0007), since Veeam CE has no SureBackup (virtual lab and content scan refused, measured):
+  - `scripts/restore-verify.sh`: Veeam's backup health check, then the latest point of each clustered guest booted with Instant VM Recovery as `verify-<vm>` with every NIC disconnected, on the node with the most free memory; Hyper-V heartbeat; the application's own report through Hyper-V KVP, accepted only if newer than the recovery and from the right host; the copy removed in every case;
+  - KVP health beacon in role `hv_guest`: the guest checks its health page every 15 s and publishes the result for the host to read, with no network;
+  - `--prove-detection`: backs up deliberately bad guests (application disabled at boot; GRUB configuration hidden), repairs them, and requires both points to fail for the right reason before a fresh backup passes;
+  - history in `docs/backup/verify-history.md`, a weekly systemd timer (`scripts/systemd/`), the release check's `backup` phase, and a runbook section per verdict.
 - Off-site backup copy, 3-2-1-1-0 (#25):
   - br-bkr01 (VMID 323): a second hardened repository at the Branch site, built by role `hardened_repo`, clock from br-fw01, immutable 14 days;
   - backup copy job `COPY off-site br-bkr01`: immediate mode, every job, direct from hq-bkr01's Data Mover, encrypted, 7 points + GFS 4 weekly / 3 monthly (Veeam requires GFS for a copy into an immutable repository). Ansible keeps it enabled;
@@ -37,6 +42,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ### Fixed
 
+- The guests' health page waited for `network-online.target`: a guest booted without a link (a restored copy, isolated) served it only after about 2 min. It now starts after `network.target`, since it binds every address.
 - The hardening test's Windows port probe: a refused connection threw inside `Wait()`, and the port kept the previous port's result (2500 showed "open" with nothing listening). Ports are now open, refused or filtered, on Windows and Linux.
 - The ransomware drill's root probe matched `*.vi[bk]`: it tested the increments but never the full `.vbk`.
 - The off-site repository takes one task at a time: two copy tasks ran two Data Movers on hq-bkr01, which lost one to the OOM killer at its ballooning floor. Role `veeam_server` now applies a changed task limit to an existing repository.
