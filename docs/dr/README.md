@@ -23,6 +23,10 @@ from the reports here by `scripts/dr-drill.sh`.
 | Clustered VMs | A Hyper-V node lost | 5 min | 0 | Failover cluster ([failover test](../cluster/failover-test-report.md)) |
 | Clustered VMs | A VM corrupted | 30 min | 24 h | Veeam full VM restore ([restore test](../backup/restore-test-report.md)) |
 
+Every target assumes that the restore point works. The restore points of the clustered guests are
+verified every week by booting them isolated ([restore verification](../backup/verify-report.md),
+[ADR-0007](../adr/0007-restore-verification-without-surebackup.md)).
+
 The targets are lab values for a small office. In production they come from a business impact
 analysis, and a 24 h RPO for file shares would usually be tightened, with more frequent jobs or
 Previous Versions.

@@ -12,6 +12,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
   - KVP health beacon in role `hv_guest`: the guest checks its health page every 15 s and publishes the result for the host to read, with no network;
   - `--prove-detection`: backs up deliberately bad guests (application disabled at boot; GRUB configuration hidden), repairs them, and requires both points to fail for the right reason before a fresh backup passes;
   - history in `docs/backup/verify-history.md`, a weekly systemd timer (`scripts/systemd/`), the release check's `backup` phase, and a runbook section per verdict.
+  - measured: both bad points caught (hq-app01 "Connection refused" from the guest, hq-app02 no heartbeat in 240 s), positive control heartbeat 78-86 s and application 85-92 s after the recovery started, 15/15. The Validator CLI flags every point as corrupted with 0 bad blocks and is not used (ADR-0007).
 - Off-site backup copy, 3-2-1-1-0 (#25):
   - br-bkr01 (VMID 323): a second hardened repository at the Branch site, built by role `hardened_repo`, clock from br-fw01, immutable 14 days;
   - backup copy job `COPY off-site br-bkr01`: immediate mode, every job, direct from hq-bkr01's Data Mover, encrypted, 7 points + GFS 4 weekly / 3 monthly (Veeam requires GFS for a copy into an immutable repository). Ansible keeps it enabled;
