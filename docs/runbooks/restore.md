@@ -6,6 +6,7 @@
 | Repository | **hq-bkr01 hardened** (172.16.20.52): restore points immutable for 7 days, 7 points per job, encrypted |
 | Jobs | `HV hq-hvc01 guests` (hq-app01, hq-app02, through the cluster), `AGENT hq-dc01` (application-aware), `AGENT hq-fs01`. Daily schedule, so the worst-case RPO is 24 h |
 | Rehearsed by | [restore test](../backup/restore-test-report.md) (full VM and file-level restore) and the [DR drills](../dr/README.md) (deleted files, ransomware, failed DC) |
+| Verified weekly | [restore verification](../backup/verify-report.md): the latest point of each clustered guest booted isolated, heartbeat and application checked ([ADR-0007](../adr/0007-restore-verification-without-surebackup.md), [history](../backup/verify-history.md)) |
 
 Every restore ends with **verification against something known**, not only a successful job:
 
@@ -150,3 +151,20 @@ So after an attack:
    step is not drilled yet.
 3. **Rotate the credentials it stored:** `svc-veeam-hv`, `svc-veeam-agent`. On a DC, local
    admin is a Tier 0 credential.
+
+## A restore verification failed
+
+`scripts/restore-verify.sh` (weekly timer, and the release check) boots the latest point of each
+clustered guest as `verify-<vm>`, with every NIC disconnected. Its verdict names the stage that
+failed:
+
+| Verdict | Meaning | First steps |
+| --- | --- | --- |
+| *backup health check* not Success | Veeam found bad blocks in the backup files | Read the health check session in the console. Run an **active full** of `HV hq-hvc01 guests`, then verify again. Until then, the last verified point is the restore target |
+| *instant recovery: ...* | Veeam could not mount or start the copy | Often memory: the node needs about 1.3 GB free. The message is Veeam's own |
+| *no heartbeat within 240 s* | The copy does not boot: boot loader, kernel, or a disk that does not mount | Connect to `verify-<vm>`'s console on the node during a manual run, or restore the point under another name (runbook section above) and boot it. The production guest probably has the same problem at its next reboot: check it now |
+| *application check failed: ...* | The copy boots, but its application is down | The detail is the guest's own error. Check the same service on the production guest: it is probably disabled or broken there too, and only still running |
+| *NOT isolated* | A copy ran with a connected NIC | Stop at once: `Get-VBRInstantRecovery \| Stop-VBRInstantRecovery`. Check that the guest at the production address is the production VM. This is a test defect, not a backup defect |
+
+Each verdict is in [verify-history.md](../backup/verify-history.md). A point that failed is not
+a restore target until a later point passes.

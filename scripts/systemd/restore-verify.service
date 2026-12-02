@@ -1,0 +1,12 @@
+# Weekly restore verification (issue #26) from the admin host, as the lab user.
+# Install: systemctl --user link "$PWD/scripts/systemd/restore-verify.service" "$PWD/scripts/systemd/restore-verify.timer"
+#          systemctl --user enable --now restore-verify.timer
+# It only verifies when the `backup` profile is running; otherwise it records nothing and exits.
+[Unit]
+Description=Restore verification of the Hyper-V guests' latest backups (hyperv-ha-dr-lab #26)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/proxmox-project/hyperv-ha-dr-lab
+ExecCondition=%h/.local/share/pipx/venvs/ansible-core/bin/python -I tests/lib/wait_ready.py backup
+ExecStart=%h/proxmox-project/hyperv-ha-dr-lab/scripts/restore-verify.sh
