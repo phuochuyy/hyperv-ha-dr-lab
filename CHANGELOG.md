@@ -7,6 +7,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ### Added
 
+- `scripts/lab-profile.sh` handles LXC containers as well as VMs. The `ad-lab` and `full` profiles start the companion repo's emulated printers (251 hq-prn01, 252 br-prn01, 128 MB each; enterprise-ad-network-lab #39).
 - Automated restore verification (#26, ADR-0007), since Veeam CE has no SureBackup (virtual lab and content scan refused, measured):
   - `scripts/restore-verify.sh`: Veeam's backup health check, then the latest point of each clustered guest booted with Instant VM Recovery as `verify-<vm>` with every NIC disconnected, on the node with the most free memory; Hyper-V heartbeat; the application's own report through Hyper-V KVP, accepted only if newer than the recovery and from the right host; the copy removed in every case;
   - KVP health beacon in role `hv_guest`: the guest checks its health page every 15 s and publishes the result for the host to read, with no network;

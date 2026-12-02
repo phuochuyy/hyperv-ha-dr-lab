@@ -22,24 +22,36 @@ declare -A PROFILE=(
   [backup]="101 201 311 301 302 211 322 321"
   [dr]="101 102 201 202 211 311 322 323 321"
   [off]=""
-  [ad-lab]="101 102 201 202 211 221 231"
+  # 251/252: the companion repo's emulated network printers (LXC containers, its issue #39).
+  [ad-lab]="101 102 201 202 211 251 252 221 231"
   # Every lab VM of both repos: capacity evidence and health checks only, never RTO timings
   # (they would measure the swapping laptop, not the design).
-  [full]="101 102 201 202 211 221 311 301 302 322 323 321 231"
+  [full]="101 102 201 202 211 251 252 221 311 301 302 322 323 321 231"
 )
 # Every VM a profile may touch (both repos), in stop order: the reverse of their dependencies.
 # The Hyper-V nodes go one at a time: the first one drains its roles to the second, and when the
 # last node stops the cluster shuts its guests down (OfflineAction = Shutdown). Anything else on
 # the host is left alone.
-LAB_VMS="321 322 323 231 221 301 302 311 211 202 201 102 101"
+LAB_VMS="321 322 323 231 251 252 221 301 302 311 211 202 201 102 101"
 
 die() { echo "error: $*" >&2; exit 1; }
 [[ -r "${TOKEN_FILE}" ]] || die "token file ${TOKEN_FILE} not readable"
 AUTH="Authorization: PVEAPIToken=$(jq -er '."full-tokenid" + "=" + .value' "${TOKEN_FILE}")"
 
 api() { curl -sfk -H "${AUTH}" -X "$1" "${API}/$2" "${@:3}"; }
-status() { api GET "qemu/$1/status/current" 2>/dev/null | jq -r '.data.status // "absent"' || echo absent; }
-name() { api GET "qemu/$1/config" 2>/dev/null | jq -r '.data.name // "?"' || echo "?"; }
+# A lab guest is a VM (qemu) or a container (lxc); the API path differs, nothing else does.
+kind() {
+  local k
+  for k in qemu lxc; do api GET "${k}/$1/status/current" >/dev/null 2>&1 && { echo "${k}"; return; }; done
+  echo none
+}
+status() {
+  local k
+  k=$(kind "$1")
+  [[ "${k}" == none ]] && { echo absent; return; }
+  api GET "${k}/$1/status/current" 2>/dev/null | jq -r '.data.status // "absent"' || echo absent
+}
+name() { api GET "$(kind "$1")/$1/config" 2>/dev/null | jq -r '.data.name // .data.hostname // "?"' || echo "?"; }
 wait_task() {
   local upid="$1" st
   for _ in $(seq 1 240); do
@@ -88,13 +100,13 @@ for id in ${LAB_VMS}; do
   [[ "${want}" == *" ${id} "* ]] && continue
   [[ "$(status "${id}")" == running ]] || continue
   echo "stop  ${id} $(name "${id}")"
-  wait_task "$(api POST "qemu/${id}/status/shutdown" --data timeout=300 | jq -r .data)"
+  wait_task "$(api POST "$(kind "${id}")/${id}/status/shutdown" --data timeout=300 | jq -r .data)"
 done
 for id in ${PROFILE[${target}]}; do
   case "$(status "${id}")" in
     absent) echo "skip  ${id} (not created yet)" ;;
     running) echo "ok    ${id} $(name "${id}")" ;;
-    *) echo "start ${id} $(name "${id}")"; wait_task "$(api POST "qemu/${id}/status/start" | jq -r .data)" ;;
+    *) echo "start ${id} $(name "${id}")"; wait_task "$(api POST "$(kind "${id}")/${id}/status/start" | jq -r .data)" ;;
   esac
 done
 echo "--- profile ${target}"
