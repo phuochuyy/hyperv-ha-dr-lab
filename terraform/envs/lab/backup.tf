@@ -116,7 +116,7 @@ module "offsite_repo" {
     ssh_keys    = var.lab_ssh_public_key == "" ? [] : [trimspace(var.lab_ssh_public_key)]
   }
 
-  on_boot       = false # started by scripts/lab-profile.sh (backup, dr)
+  on_boot       = false # started by scripts/lab-profile.sh (dr, full)
   startup_order = 6
 }
 

@@ -229,3 +229,20 @@
           -RetentionNumber $Points -StorageOptions $storage -GFSOptions $gfs | Out-Null
       $Ansible.Changed = $true
   become: true
+
+# Add-VBRBackupCopyJob leaves the job disabled (measured): enabled here, so a job that someone
+# disabled by hand is also put back - an off-site copy that silently stopped is the 3-2-1 failing.
+- name: Backup copy job - enabled
+  ansible.windows.win_powershell:
+    executable: "{{ veeam_pwsh }}"
+    parameters:
+      Name: "{{ veeam_copy_job.name }}"
+    script: |
+      param([string]$Name)
+      $ErrorActionPreference = 'Stop'
+      Import-Module Veeam.Backup.PowerShell -WarningAction SilentlyContinue
+      Connect-VBRServer -Server localhost -ForceAcceptTlsCertificate
+      $job = Get-VBRBackupCopyJob | Where-Object Name -eq $Name
+      $Ansible.Changed = -not $job.JobEnabled
+      if ($Ansible.Changed) { Enable-VBRJob -Job (Get-VBRJob -Name $Name) | Out-Null }
+  become: true

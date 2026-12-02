@@ -57,9 +57,12 @@ veeam_hv_cluster: "hq-hvc01.{{ ad_domain }}"
 # Hardened repositories (role hardened_repo), each added with single-use credentials. The first is
 # the primary, where every backup job writes; br-bkr01 is the off-site copy at Branch (#25): the
 # "1 off-site" of 3-2-1-1-0, immutable for longer than the primary.
+# br-bkr01 takes one task at a time: the copy is WAN-bound (one 150 Mbit/s throttle for the whole
+# flow), so a second task adds no speed, but each copy task runs a Data Mover on hq-bkr01 too. With
+# two, hq-bkr01 at its 1 GB ballooning floor killed one by OOM (measured, first copy in `full`).
 veeam_repos:
   - { inventory: hq-bkr01, name: hq-bkr01 hardened, days: 7, tasks: 2 }
-  - { inventory: br-bkr01, name: br-bkr01 off-site, days: 14, tasks: 2 }
+  - { inventory: br-bkr01, name: br-bkr01 off-site, days: 14, tasks: 1 }
 veeam_repo_host: "{{ veeam_repos[0].inventory }}.{{ ad_domain }}"
 veeam_repo_name: "{{ veeam_repos[0].name }}"
 veeam_repo_immutability_days: "{{ veeam_repos[0].days }}"

@@ -97,7 +97,7 @@ while IFS= read -r -d '' f; do
   lsattr -- "$f" | cut -c1-22 | grep -q i && imm=$((imm+1))
   if mv -- "$f" "$f.x" 2>/dev/null; then mv -- "$f.x" "$f"; else ren=$((ren+1)); fi
   truncate -s "$(stat -c %s -- "$f")" -- "$f" 2>/dev/null || wr=$((wr+1))
-done < <(find "$1" -name '*.vi[bk]' -print0)
+done < <(find "$1" \( -name '*.vbk' -o -name '*.vib' \) -print0)
 echo "files=$n"; echo "immutable=$imm"; echo "rename_eperm=$ren"; echo "write_eperm=$wr"
 """
 

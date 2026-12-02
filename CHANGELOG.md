@@ -7,6 +7,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ### Added
 
+- Off-site backup copy, 3-2-1-1-0 (#25):
+  - br-bkr01 (VMID 323): a second hardened repository at the Branch site, built by role `hardened_repo`, clock from br-fw01, immutable 14 days;
+  - backup copy job `COPY off-site br-bkr01`: immediate mode, every job, direct from hq-bkr01's Data Mover, encrypted, 7 points + GFS 4 weekly / 3 monthly (Veeam requires GFS for a copy into an immutable repository). Ansible keeps it enabled;
+  - Veeam network traffic rule: 150 Mbit/s to Branch, under the 200 Mbit/s shaper on br-fw01 (companion repo #50);
+  - DR drill `dr-drill.sh offsite`, "HQ repository lost": hq-bkr01 powered off hard, the off-site copy attacked from the Veeam server, a folder restored from Branch across the WAN;
+  - the hardening test and the time-shift lock tooling cover both repositories; `hardened-repo-time-lock.sh check [REPO]`, `reset REPO ...`;
+  - profiles `dr` and `full` include br-bkr01.
+  - measured: first copy 20.8 GB, 157-163 Mbit/s (two tasks), 108 Mbit/s (one task); drill 12/12, copy lag 524 s, RTO 128 s.
 - `storage-path-test.sh` proves CHAP is enforced: a login with a wrong secret (*Authentication Failure*) and one without CHAP (*Target Error*) are refused. targetcli's "(NOT AUTHENTICATED)" on every session only means no mutual CHAP (backlog #34).
 - Hardened repository time-shift lock (#29, ADR-0006):
   - detection: profile switches and the release check stop on `retainLock` and warn at half the 24 h budget; the hardening test fails on it and on any mutable backup file;
@@ -29,12 +37,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ### Fixed
 
+- The hardening test's Windows port probe: a refused connection threw inside `Wait()`, and the port kept the previous port's result (2500 showed "open" with nothing listening). Ports are now open, refused or filtered, on Windows and Linux.
+- The ransomware drill's root probe matched `*.vi[bk]`: it tested the increments but never the full `.vbk`.
+- The off-site repository takes one task at a time: two copy tasks ran two Data Movers on hq-bkr01, which lost one to the OOM killer at its ballooning floor. Role `veeam_server` now applies a changed task limit to an existing repository.
 - Dynamic Memory conversion of a role re-created by a Veeam restore. The role came back with OfflineAction = Save, so stopping it saved the VM and `Set-VMMemory` failed with InvalidState.
 - hq-bkp01 no longer balloons: at a 5 GB floor, the Veeam server starved a job thread for 15 min.
 - `capacity-run.sh` printed an empty start time.
 
 ### Changed
 
+- The release check runs the hardened repository probes in the `dr` phase, where both repositories run.
 - hq-bkr01: qemu-guest-agent with `guest-exec`, `guest-file-*` and the SSH-key commands blocked. No silent root path for the hypervisor's admins; clean shutdown still works (#29).
 - Guests' Dynamic Memory floor 256 -> 512 MB, and `fwupd` masked in the guests: during a CAU drain, hq-app01 ran out of memory at the 256 MB floor and its HTTP service stalled for 35.5 s while ping answered. After the fix, the rehearsal measured a longest HTTP gap of 2.3 s.
 - WinRM HTTP 5985 opened between the Hyper-V nodes only, for CAU.

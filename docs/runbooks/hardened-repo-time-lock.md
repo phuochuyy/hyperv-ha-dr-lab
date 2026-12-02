@@ -1,6 +1,10 @@
 # Runbook: hardened repository time-shift lock
 
-Issue #29, ADR-0006. Tool: `scripts/hardened-repo-time-lock.sh check|reset`.
+Issue #29, ADR-0006. Tool: `scripts/hardened-repo-time-lock.sh check [REPO] | reset REPO`.
+
+It applies to both hardened repositories, each with its own budget: hq-bkr01 (VM 322, clock from
+hq-fw01) and the off-site br-bkr01 (VM 323, clock from br-fw01, #25). The text below uses
+hq-bkr01; for br-bkr01 read its VM and firewall instead.
 
 ## Why the lock exists
 
@@ -21,10 +25,10 @@ power-off since the last reset.
 
 | Signal | Where |
 | --- | --- |
-| A profile switch stops with `NOT READY: hq-bkr01 time-shift lock` | `tests/lib/wait_ready.py` (backup, dr and full profiles; also `test-all.sh`) |
+| A profile switch stops with `NOT READY: <repo> time-shift lock` | `tests/lib/wait_ready.py` (backup, dr and full profiles, each repository the profile runs; also `test-all.sh`) |
 | A warning once half the budget is used | The same check |
 | `no time-shift lock` / `time-shift budget below 90%` / `every backup file immutable` fail | `scripts/backup-hardening-test.sh` |
-| Veeam jobs to `hq-bkr01 hardened` end with *"A problem occurred during setting the immutable flag: repository time shift detected"* | Veeam console, job history |
+| Veeam jobs to `hq-bkr01 hardened` (or the copy job to `br-bkr01 off-site`) end with *"A problem occurred during setting the immutable flag: repository time shift detected"* | Veeam console, job history |
 
 The jobs only **warn**. New backups are still written but stay **mutable**, which is the dangerous
 part: the 3-2-1-1-0 promise is broken without a failed job.
@@ -34,7 +38,7 @@ part: the 3-2-1-1-0 promise is broken without a failed job.
 1. **Stop writing new backups there and look; do not reset yet.**
 
    ```bash
-   scripts/hardened-repo-time-lock.sh check
+   scripts/hardened-repo-time-lock.sh check            # every running repository, or: check hq-bkr01
    ```
 
    It prints the lock, `moveTime`, how many backup files are mutable, the clock offset to
@@ -52,7 +56,7 @@ part: the 3-2-1-1-0 promise is broken without a failed job.
 4. **Reset**, only after steps 2 and 3:
 
    ```bash
-   scripts/hardened-repo-time-lock.sh reset --i-verified-the-cause
+   scripts/hardened-repo-time-lock.sh reset hq-bkr01 --i-verified-the-cause
    ```
 
    It refuses without the flag, and refuses while the clock is off by 1 s or more. It removes

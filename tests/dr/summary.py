@@ -15,10 +15,11 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
 from drill import SUMMARY_TAG  # noqa: E402
 
-ORDER = ["files", "ransomware", "dc"]
+ORDER = ["files", "ransomware", "offsite", "dc"]
 TARGETS = {  # what the business was promised (docs/dr/README.md); measured values are checked against them in the drills
     "files": ("15 min", "24 h"),
     "ransomware": ("1 h", "24 h"),
+    "offsite": ("1 h", "24 h + copy lag"),
     "dc": ("1 h", "AD data 0, image 24 h"),
 }
 

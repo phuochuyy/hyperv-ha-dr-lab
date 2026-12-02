@@ -87,6 +87,10 @@
               -EnableXFSFastClone -EnableBackupImmutability -ImmutabilityPeriod $Days `
               -LimitConcurrentJobs -MaxConcurrentJobs $Tasks | Out-Null
           $Ansible.Changed = $true
+      } elseif ((Get-VBRBackupRepository -Name $Name).Options.MaxTaskCount -ne $Tasks) {
+          # The task limit is part of the design (see veeam_repos), so a changed value is applied.
+          Set-VBRBackupRepository -Repository (Get-VBRBackupRepository -Name $Name) -LimitConcurrentJobs -MaxConcurrentJobs $Tasks | Out-Null
+          $Ansible.Changed = $true
       }
   loop: "{{ veeam_repos }}"
   loop_control:

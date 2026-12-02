@@ -6,8 +6,9 @@
   services take minutes after boot);
 - dr: both DCs replicating without failures, the restore worker's SSH, hq-fs01 and the Veeam
   server.
-- backup, dr and full also stop at once on the hardened repository's time-shift lock, and warn
-  when half of its 24 h budget is used (issue #29, tests/lib/repo_lock.py).
+- backup, dr and full also stop at once on a hardened repository's time-shift lock, and warn
+  when half of its 24 h budget is used (issue #29, tests/lib/repo_lock.py): hq-bkr01, and
+  br-bkr01 where the profile runs it.
 
 Usage: wait_ready.py cluster|backup|dr       (scripts/test-all.sh)
 """
@@ -53,15 +54,19 @@ class NotReady(Exception):
 
 
 def repo_time_lock() -> str:
-    """The hardened repository's time-shift lock (issue #29): with it, every new backup stays
-    MUTABLE while the jobs only warn - a silent loss of the immutability. Never reset here."""
-    s = repo_lock.state()
-    if s.get("lock"):
-        raise NotReady("hq-bkr01 time-shift lock: " + repo_lock.describe(s) +
-                       " - see docs/runbooks/hardened-repo-time-lock.md")
-    if s["used"] >= repo_lock.WARN:
-        print(f"--- WARNING hq-bkr01: {repo_lock.describe(s)} - the lock comes at 100%: keep the repository "
-              "running, or plan the reset (docs/runbooks/hardened-repo-time-lock.md)", flush=True)
+    """The hardened repositories' time-shift lock (issue #29): with it, every new backup stays
+    MUTABLE while the jobs only warn - a silent loss of the immutability. Each repository whose VM
+    runs in the profile is checked (br-bkr01 only in dr and full). Never reset here."""
+    for repo in repo_lock.REPOS:
+        if not repo_lock.running(repo):
+            continue
+        s = repo_lock.state(repo)
+        if s.get("lock"):
+            raise NotReady(f"{repo} time-shift lock: " + repo_lock.describe(s) +
+                           " - see docs/runbooks/hardened-repo-time-lock.md")
+        if s["used"] >= repo_lock.WARN:
+            print(f"--- WARNING {repo}: {repo_lock.describe(s)} - the lock comes at 100%: keep the repository "
+                  "running, or plan the reset (docs/runbooks/hardened-repo-time-lock.md)", flush=True)
     return ""
 
 

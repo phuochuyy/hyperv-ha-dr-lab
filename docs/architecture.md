@@ -26,6 +26,9 @@ flowchart TB
       bkr["hq-bkr01 .52<br/>hardened repository"]
       g["nested guests .71+<br/>(on the CSV)"]
     end
+    subgraph br["Branch site, VLAN 120 172.17.20.0/24 (companion repo, routed by br-fw01)"]
+      bro["br-bkr01 .52<br/>off-site hardened repository"]
+    end
     v50["VLAN 50 iSCSI A 172.16.50.0/24 - not routed"]
     v51["VLAN 51 iSCSI B 172.16.51.0/24 - not routed"]
     v60["VLAN 60 live migration + cluster 172.16.60.0/24 - not routed"]
@@ -34,6 +37,7 @@ flowchart TB
   hv1 & hv2 --- v60
   hv1 & hv2 -. "external vSwitch (VM NIC)" .- g
   bkp -- "backup traffic" --> bkr
+  bkr -- "backup copy over the WireGuard WAN<br/>(150 Mbit/s Veeam, 200 Mbit/s shaper)" --> bro
   bkp -- "Hyper-V integration" --> clu
 ```
 
@@ -46,6 +50,7 @@ flowchart TB
 | hq-san01 | 311 | tpl-ubuntu-2404 (9004) | 1 | 1 GB | 16 GB + 60 GB data | iSCSI target: CSV LUN and witness LUN |
 | hq-bkp01 | 321 | tpl-ws2022-desktop (9002) | 4 | 6 GB | 80 GB | Veeam Backup & Replication CE: server, console, proxy (workgroup) |
 | hq-bkr01 | 322 | tpl-ubuntu-2404 (9004) | 2 | 1.5 GB | 16 GB + 120 GB data (XFS) | Veeam hardened repository (immutable) |
+| br-bkr01 | 323 | tpl-ubuntu-2404 (9004) | 2 | 1.5 GB | 16 GB + 120 GB data (XFS) | Off-site hardened repository at Branch (VLAN 120, 172.17.20.52), the backup copy's target |
 
 Names follow the companion repo's `<site>-<role><nn>` rule, enforced by the `pve-vm` module.
 VMIDs are in the `3xx` range reserved for this repo.
@@ -115,6 +120,25 @@ Ansible. Windows' own enumeration order is not stable across clones.
   connection the account has no sudo and SSH is closed again.
 - Restore points stay immutable for the configured period. The ransomware drill shows that a
   compromised backup server cannot delete them.
+- **br-bkr01** is the off-site copy (3-2-1-1-0, issue #25): a second hardened repository, built by
+  the same role, at the Branch site. A backup copy job in immediate mode sends every new restore
+  point of every job there as soon as it exists:
+  - *direct* from hq-bkr01's Data Mover to br-bkr01's (ports 2500-3300 only; only the Veeam server
+    controls the Data Mover on 6162), still encrypted, with the source's compression and blocks;
+  - 7 restore points plus GFS fulls, 4 weekly and 3 monthly: Veeam requires GFS for a copy into an
+    immutable repository. The copies stay immutable for 14 days, against 7 at HQ;
+  - across the WireGuard WAN: Veeam throttles the flow to 150 Mbit/s with a network traffic rule,
+    and br-fw01 shapes it to 200 Mbit/s as the backstop (companion repo). Measured on the first
+    copy (20.8 GB of restore points): 157-163 Mbit/s with two tasks, 108 Mbit/s with one task;
+    the bottleneck Veeam reports is *Throttling*;
+  - one task at a time on br-bkr01: each copy task also runs a Data Mover on hq-bkr01, and with
+    two of them hq-bkr01 at its 1 GB ballooning floor lost one to the OOM killer. A WAN-bound copy
+    gains nothing from a second task;
+  - a copied point is listed by Veeam as soon as its task starts, but it is restorable, and its
+    file immutable, only when the copy session ends.
+  - Its clock follows br-fw01, and it has its own time-shift budget (issue #29).
+- The "HQ repository lost" drill powers hq-bkr01 off hard, attacks the off-site copy from the
+  Veeam server, and restores from Branch ([report](dr/offsite-report.md)).
 
 ## RAM budget
 
@@ -134,7 +158,7 @@ are in the companion repo: `docs/host/memory.md` and ADR-0006.
 | hq-hv01, hq-hv02 | 4096 each | fixed | Nested hypervisors cannot answer a balloon. Their guests use Hyper-V Dynamic Memory instead (256-1024 MB) |
 | hq-san01 | 1024 | fixed | iSCSI target of the CSV |
 | hq-bkp01 | 6144 | fixed | Veeam commits up to 7.9 GB during jobs. At a 5 GB floor it starved a job for 15 min (zram A/B), so it no longer balloons |
-| hq-bkr01 | 1536 | 1024 | Transport service only |
+| hq-bkr01, br-bkr01 | 1536 each | 1024 | Transport service only |
 
 Profiles are switched with `scripts/lab-profile.sh <profile>`. It starts the profile's VMs in
 order and shuts down the lab VMs that are not in it.
@@ -144,9 +168,9 @@ order and shuts down the lab VMs that are not in it.
 | `core` | hq-fw01, hq-dc01 (companion repo) | 3 GB | 3 GB |
 | `cluster` | core + hq-san01, hq-hv01, hq-hv02 | 12 GB | 12 GB |
 | `backup` | cluster + hq-fs01, hq-bkp01, hq-bkr01 | 21.5 GB | 20.5 GB |
-| `dr` | core + br-fw01, br-dc01, hq-fs01, hq-san01, hq-bkp01, hq-bkr01: the DR drills, no cluster | 16.5 GB | 15.5 GB |
+| `dr` | core + br-fw01, br-dc01, hq-fs01, hq-san01, hq-bkp01, hq-bkr01, br-bkr01: the DR drills and the hardened repository probes, no cluster | 18 GB | 16.5 GB |
 | `ad-lab` | the companion repo's whole lab (to run its tests) | 12 GB | 10 GB |
-| `full` | every lab VM of both repos: capacity evidence and health checks only, never RTO timings. Measured peak disk swap 30.3% with zram ([capacity/ab-zram.md](capacity/ab-zram.md)) | 28.5 GB (1.23x RAM) | 26 GB |
+| `full` | every lab VM of both repos: capacity evidence and health checks only, never RTO timings. Measured peak disk swap 30.3% with zram ([capacity/ab-zram.md](capacity/ab-zram.md)), before br-bkr01 was added | 30 GB (1.29x RAM) | 27 GB (budget 27.9 GB) |
 | `off` | nothing: every lab VM shut down, in dependency order | 0 | 0 |
 
 VMs are stopped in the reverse of their dependencies: backup, clients, the Hyper-V nodes one at
