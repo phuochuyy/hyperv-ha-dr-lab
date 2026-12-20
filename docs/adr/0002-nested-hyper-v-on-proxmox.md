@@ -36,7 +36,7 @@ The host has `kvm_intel nested=Y`. The spike VM was destroyed afterwards.
 - Run the Hyper-V nodes as **nested VMs**: Windows Server 2022 **Core** (template 9001) with
   `cpu: host`.
 - **Reuse, do not duplicate.** The nodes join the existing domain. The VMs come from the
-  companion repo's module, pinned by tag (`modules/pve-vm/v1.1.1`), and from its templates.
+  companion repo's module, pinned to a commit (module version 1.1.1), and from its templates.
   This repo never changes the companion repo's VMs.
 - Identifiers come from the ranges reserved in the companion repo's architecture: VMIDs `3xx`,
   VLANs 50/60 on the HQ trunk `vmbr10`.

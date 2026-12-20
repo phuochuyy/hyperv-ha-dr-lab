@@ -97,5 +97,5 @@ First release. Release check `scripts/test-all.sh`: 8 suites, 0 failed, 83 min (
 - iSCSI target: SCSI-3 persistent reservations failed ("device not ready") because LIO's APTPL directory `pr/` did not exist on Ubuntu
 - Shutting the lab down left hq-app02 in a saved state: clustered VM resources now use `OfflineAction` = Shutdown, and `scripts/lab-profile.sh` stops VMs in reverse dependency order, with new profiles `off` and `dr` (issue #19)
 
-[Unreleased]: https://github.com/phuochuyy/hyperv-ha-dr-lab/compare/v1.0.0...HEAD
-[1.0.0]: https://github.com/phuochuyy/hyperv-ha-dr-lab/releases/tag/v1.0.0
+[Unreleased]: https://github.com/phuochuyy/hyperv-ha-dr-lab/compare/5afac03aa455a6fa352c2d7433afc3fc017ff8ee...HEAD
+[1.0.0]: https://github.com/phuochuyy/hyperv-ha-dr-lab/tree/5afac03aa455a6fa352c2d7433afc3fc017ff8ee

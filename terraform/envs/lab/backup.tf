@@ -9,7 +9,7 @@
 # Desktop Experience. 6 GB is below Veeam 13's documented 16 GB minimum: a lab deviation sized
 # for five workloads and one concurrent job (docs/architecture.md, "RAM budget").
 module "veeam_server" {
-  source = "git::https://github.com/phuochuyy/enterprise-ad-network-lab.git//terraform/modules/pve-vm?ref=modules/pve-vm/v1.2.0"
+  source = "git::https://github.com/phuochuyy/enterprise-ad-network-lab.git//terraform/modules/pve-vm?ref=43d6db5fb26a21c9ff0f13779753703b4953f238" # pve-vm v1.2.0
 
   name           = "hq-bkp01"
   vm_id          = 321
@@ -44,7 +44,7 @@ module "veeam_server" {
 # hq-bkr01: Veeam hardened repository. Ubuntu with the backups on a separate XFS (reflink) disk;
 # single-use credentials, no other role on the host.
 module "hardened_repo" {
-  source = "git::https://github.com/phuochuyy/enterprise-ad-network-lab.git//terraform/modules/pve-vm?ref=modules/pve-vm/v1.2.0"
+  source = "git::https://github.com/phuochuyy/enterprise-ad-network-lab.git//terraform/modules/pve-vm?ref=43d6db5fb26a21c9ff0f13779753703b4953f238" # pve-vm v1.2.0
 
   name           = "hq-bkr01"
   vm_id          = 322
@@ -84,7 +84,7 @@ module "hardened_repo" {
 # site, VLAN 120, reached from HQ through the site-to-site tunnel (companion repo: firewall rules
 # and a 200 Mbit/s shaper for this flow only). Built like hq-bkr01; its clock comes from br-fw01.
 module "offsite_repo" {
-  source = "git::https://github.com/phuochuyy/enterprise-ad-network-lab.git//terraform/modules/pve-vm?ref=modules/pve-vm/v1.2.0"
+  source = "git::https://github.com/phuochuyy/enterprise-ad-network-lab.git//terraform/modules/pve-vm?ref=43d6db5fb26a21c9ff0f13779753703b4953f238" # pve-vm v1.2.0
 
   name           = "br-bkr01"
   vm_id          = 323

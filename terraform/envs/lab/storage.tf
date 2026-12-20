@@ -2,7 +2,7 @@
 # separate data disk, one portal per storage fabric. Configured by Ansible (playbooks/storage.yml).
 # Fixed MACs BC:24:11:03:11:<nic> - Ansible addresses the fabric NICs by MAC (netplan match).
 module "san" {
-  source = "git::https://github.com/phuochuyy/enterprise-ad-network-lab.git//terraform/modules/pve-vm?ref=modules/pve-vm/v1.2.0"
+  source = "git::https://github.com/phuochuyy/enterprise-ad-network-lab.git//terraform/modules/pve-vm?ref=43d6db5fb26a21c9ff0f13779753703b4953f238" # pve-vm v1.2.0
 
   name           = "hq-san01"
   vm_id          = 311
