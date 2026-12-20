@@ -110,7 +110,3 @@ tests/         test and drill runners (Python); tests/lib is shared with the com
 scripts/       entry points: tf.sh, ansible.sh, lab-profile.sh, tests, drills, test-all.sh
 docs/          architecture, ADRs, runbooks, DR plan, generated reports
 ```
-
-## License
-
-[MIT](LICENSE)
